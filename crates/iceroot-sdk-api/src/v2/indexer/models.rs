@@ -357,14 +357,34 @@ pub enum ReceivedKind {
     Donation,
     /// A block's forger payout.
     Reward,
+    /// A list entry of an asset creation, or the creator's remainder.
+    AssetCreate,
+    /// An entry a time-lock claim claims.
+    TimeLockClaim,
+    /// A hash-lock claim.
+    HtlcClaim,
+    /// A hash-lock refund.
+    HtlcRefund,
+    /// A credit of a swap, to the taker or the maker.
+    Swap,
     /// A kind a later release adds.
     Other(String),
 }
 
 impl ReceivedKind {
-    /// Whether the row belongs to a transaction (as opposed to a block).
+    /// Whether the row belongs to a transaction (as opposed to a block). A kind this release does
+    /// not know is not one.
     pub fn is_transaction_borne(&self) -> bool {
-        matches!(self, ReceivedKind::Issue | ReceivedKind::Transfer)
+        !matches!(
+            self,
+            ReceivedKind::Donation | ReceivedKind::Reward | ReceivedKind::Other(_)
+        )
+    }
+
+    /// Whether the row names the account the units came from: every transaction kind but a
+    /// genesis issue (`indexer.md`, section 3).
+    pub fn has_sender(&self) -> bool {
+        self.is_transaction_borne() && *self != ReceivedKind::Issue
     }
 }
 
@@ -375,6 +395,11 @@ impl From<String> for ReceivedKind {
             "transfer" => ReceivedKind::Transfer,
             "donation" => ReceivedKind::Donation,
             "reward" => ReceivedKind::Reward,
+            "asset_create" => ReceivedKind::AssetCreate,
+            "time_lock_claim" => ReceivedKind::TimeLockClaim,
+            "htlc_claim" => ReceivedKind::HtlcClaim,
+            "htlc_refund" => ReceivedKind::HtlcRefund,
+            "swap" => ReceivedKind::Swap,
             _ => ReceivedKind::Other(name),
         }
     }
@@ -387,6 +412,11 @@ impl From<ReceivedKind> for String {
             ReceivedKind::Transfer => "transfer".to_owned(),
             ReceivedKind::Donation => "donation".to_owned(),
             ReceivedKind::Reward => "reward".to_owned(),
+            ReceivedKind::AssetCreate => "asset_create".to_owned(),
+            ReceivedKind::TimeLockClaim => "time_lock_claim".to_owned(),
+            ReceivedKind::HtlcClaim => "htlc_claim".to_owned(),
+            ReceivedKind::HtlcRefund => "htlc_refund".to_owned(),
+            ReceivedKind::Swap => "swap".to_owned(),
             ReceivedKind::Other(name) => name,
         }
     }

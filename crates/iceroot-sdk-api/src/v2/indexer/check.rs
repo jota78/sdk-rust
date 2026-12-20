@@ -482,25 +482,27 @@ pub(super) fn received(response: &Response, context: &Context) -> Result<Receive
     let asked = &context.indexer;
     for row in &answer.rows {
         entry_ok(context, &answer.block_identifier, &row.block_identifier)?;
+        // A kind this release does not know is judged by what every row shares.
+        let known = !matches!(row.kind, ReceivedKind::Other(_));
         let kind_ok = if asked.kinds.is_empty() {
-            row.kind.is_transaction_borne()
+            row.kind.is_transaction_borne() || !known
         } else {
             asked.kinds.contains(&row.kind)
         };
-        // Only a transfer has a sending account; a block-level row names the block as its
+        // Every transaction kind but `issue` names the account the units came from (the creator,
+        // the lock's sender, the other party of a swap); a block-level row names the block as its
         // transaction; ROOT is the currency of every block-level row.
-        let sender_ok = match row.kind {
-            ReceivedKind::Transfer => row
-                .sender
-                .as_ref()
-                .is_some_and(|sender| address_ok(context, sender)),
-            _ => row.sender.is_none(),
+        let sender_ok = match &row.sender {
+            Some(sender) => (row.kind.has_sender() || !known) && address_ok(context, sender),
+            None => !row.kind.has_sender(),
         };
         // `issue` rows come from the genesis block alone; every other kind begins at height 2.
         let height_ok = (row.kind == ReceivedKind::Issue) == (row.block_identifier.index == 1);
         let tx_ok = row.kind.is_transaction_borne()
+            || !known
             || row.transaction_identifier.hash == row.block_identifier.hash;
         let root_ok = row.kind.is_transaction_borne()
+            || !known
             || row.amount.currency.metadata.asset_id == Hash32::from_bytes([0; 32]);
         let currency_ok = context.currencies.is_empty()
             || context

@@ -575,8 +575,14 @@ fn kinds(args: &Map<String, Value>) -> Result<Vec<ReceivedKind>> {
             Some("transfer") => Ok(ReceivedKind::Transfer),
             Some("donation") => Ok(ReceivedKind::Donation),
             Some("reward") => Ok(ReceivedKind::Reward),
+            Some("asset_create") => Ok(ReceivedKind::AssetCreate),
+            Some("time_lock_claim") => Ok(ReceivedKind::TimeLockClaim),
+            Some("htlc_claim") => Ok(ReceivedKind::HtlcClaim),
+            Some("htlc_refund") => Ok(ReceivedKind::HtlcRefund),
+            Some("swap") => Ok(ReceivedKind::Swap),
             _ => Err(BindingError::argument(
-                "a kind is \"issue\", \"transfer\", \"donation\" or \"reward\"",
+                "a kind is \"issue\", \"transfer\", \"donation\", \"reward\", \"asset_create\", \
+                 \"time_lock_claim\", \"htlc_claim\", \"htlc_refund\" or \"swap\"",
             )),
         })
         .collect()

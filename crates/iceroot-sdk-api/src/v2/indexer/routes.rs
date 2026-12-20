@@ -456,8 +456,8 @@ impl Indexer {
     }
 
     /// `/account/received`: the credits of the received table for an address, newest block
-    /// first. Without `query.kinds` the node lists the transaction-borne kinds (`issue` and
-    /// `transfer`).
+    /// first. Without `query.kinds` the node lists the transaction-borne kinds (every kind but
+    /// `donation` and `reward`).
     pub fn account_received(
         &self,
         address: &str,
@@ -470,7 +470,8 @@ impl Indexer {
             .any(|kind| matches!(kind, ReceivedKind::Other(_)))
         {
             return Err(Error::invalid(
-                "the kinds of the received table are issue, transfer, donation and reward",
+                "the kinds of the received table are issue, transfer, donation, reward, asset_create, \
+                 time_lock_claim, htlc_claim, htlc_refund and swap",
             ));
         }
         let address = self.account(address)?;

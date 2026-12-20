@@ -493,12 +493,18 @@ pub struct Peer {
 
 /// Whether a node is catching up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum SyncStage {
     /// Not catching up.
     Idle,
     /// Catching up.
     Syncing,
+    /// Holding below an activation its software does not know (`metadata.unknown_activation`):
+    /// not synced until it runs a release that knows the activation.
+    UpgradeRequired,
+    /// A stage a later release adds.
+    #[serde(other)]
+    Other,
 }
 
 /// The sync state of a node.

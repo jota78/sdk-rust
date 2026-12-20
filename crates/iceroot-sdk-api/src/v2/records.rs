@@ -411,6 +411,20 @@ fn address_ok(hrp: &str, text: &str) -> bool {
     address_shape(hrp, text)
 }
 
+/// The order of two addresses of one network as the node sorts them: by their bytes. Bech32
+/// writes the bytes five bits to a character in its own alphabet (`q` is 0, `p` is 1), so the
+/// text order is not the byte order. The characters' values, compared in turn, are.
+fn address_bytes_order(a: &str, b: &str) -> std::cmp::Ordering {
+    const ALPHABET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let values = |text: &str| {
+        let data = text.rsplit_once('1').map_or(text, |(_, data)| data);
+        data.bytes()
+            .map(|c| ALPHABET.iter().position(|&x| x == c.to_ascii_lowercase()))
+            .collect::<Vec<_>>()
+    };
+    values(a).cmp(&values(b))
+}
+
 fn disagree(what: &str) -> Error {
     Error::bad(200, what)
 }
@@ -454,21 +468,23 @@ fn validator_ok(validator: &Validator, context: &Context) -> Result<(), Error> {
     }
 }
 
-/// Active validators first by rank, then the others by name.
+/// Active validators first by rank, then the others by name. As the node sorts them, a validator
+/// is ranked only when it is active and has a rank in the latest round snapshot: one that became
+/// active after the snapshot has none yet and is listed by name among the others.
 fn validator_order_ok(validators: &[Validator]) -> bool {
+    let rank = |validator: &Validator| {
+        (validator.status == ValidatorStatus::Active)
+            .then_some(validator.ranking.rank)
+            .flatten()
+    };
     let mut previous: Option<&Validator> = None;
     for validator in validators {
         if let Some(before) = previous {
-            let before_active = before.status == ValidatorStatus::Active;
-            let this_active = validator.status == ValidatorStatus::Active;
-            let ordered = match (before_active, this_active) {
-                (true, true) => match (before.ranking.rank, validator.ranking.rank) {
-                    (Some(a), Some(b)) => a < b,
-                    _ => true,
-                },
-                (true, false) => true,
-                (false, true) => false,
-                (false, false) => before.name < validator.name,
+            let ordered = match (rank(before), rank(validator)) {
+                (Some(a), Some(b)) => a < b,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => before.name < validator.name,
             };
             if !ordered {
                 return false;
@@ -648,7 +664,9 @@ impl Api {
                 check_page(asked, page.voters.len(), page.total_count, page.next_offset)?;
                 let weighed = page.voters.windows(2).all(|pair| match pair {
                     [a, b] => {
-                        a.weight > b.weight || (a.weight == b.weight && a.address < b.address)
+                        a.weight > b.weight
+                            || (a.weight == b.weight
+                                && address_bytes_order(&a.address, &b.address).is_lt())
                     }
                     _ => true,
                 });
