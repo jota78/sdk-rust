@@ -74,7 +74,7 @@ pub use records::{
     Asset, AssetAnswer, AssetCounters, AssetCreated, AssetMetadataPointer, AssetPage, NameAnswer,
     NameRecord, RootTotals, RoundAnswer, RoundSeat, Validator, ValidatorAnswer,
     ValidatorAttestation, ValidatorId, ValidatorKey, ValidatorKeys, ValidatorPage,
-    ValidatorRanking, ValidatorStatus, ValidatorTerms, Voter, VoterPage,
+    ValidatorRanking, ValidatorResignation, ValidatorStatus, ValidatorTerms, Voter, VoterPage,
 };
 pub use routes::{Api, Call, ChainPin, Paging, Unchecked, network_list};
 pub use scalar::{AmountValue, Hash32};

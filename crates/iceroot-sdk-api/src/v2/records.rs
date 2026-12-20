@@ -95,8 +95,11 @@ pub struct ValidatorRanking {
     /// The rank among the active validators at the snapshot; absent if it was not active then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rank: Option<u32>,
-    /// Whether the rank was within the seats.
+    /// Whether the rank was within the seats. A deprecated alias for `within_cutoff`.
     pub seated: bool,
+    /// Whether the rank was from 1 through the seat count; older servers omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_cutoff: Option<bool>,
     /// The weight at the snapshot.
     #[serde(with = "dec")]
     pub vote_weight: u128,
@@ -111,6 +114,24 @@ pub struct ValidatorAttestation {
     pub round: u64,
     /// The software version the validator announced.
     pub software_version: String,
+    /// The release the validator announced, for display when present (an older or unstamped
+    /// forger omits it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+}
+
+/// The details of an automatic temporary resignation, while it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidatorResignation {
+    /// Why the validator was resigned (`inactivity`).
+    pub reason: String,
+    /// The opening block that applied the status.
+    pub height: u64,
+    /// The final round of the qualifying run.
+    pub last_inactive_round: u64,
+    /// The first height a revoke can be in, or `None` when the node cannot say.
+    #[serde(default)]
+    pub earliest_revoke_height: Option<u64>,
 }
 
 /// A validator.
@@ -122,6 +143,9 @@ pub struct Validator {
     pub address: String,
     /// Its status.
     pub status: ValidatorStatus,
+    /// The details of an automatic temporary resignation, while it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resignation: Option<ValidatorResignation>,
     /// The height of its registration.
     pub registration_height: u64,
     /// Its keys.
@@ -134,6 +158,10 @@ pub struct Validator {
     /// Its newest attestation, if the node holds one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation: Option<ValidatorAttestation>,
+    /// Whether this relay would refuse a vote naming the validator under its offline rule at the
+    /// reported tip; absent when the relay does not say (unknown, not `false`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vote_offline: Option<bool>,
 }
 
 /// `/validator/list`.
@@ -454,7 +482,12 @@ fn validator_ok(validator: &Validator, context: &Context) -> Result<(), Error> {
         .as_ref()
         .is_none_or(|terms| address_ok(hrp, &terms.payout_address));
     let ranking = &validator.ranking;
-    let rank_ok = ranking.rank != Some(0) && (!ranking.seated || ranking.rank.is_some());
+    // `seated` is the deprecated alias of `within_cutoff`: when both appear they agree.
+    let rank_ok = ranking.rank != Some(0)
+        && (!ranking.seated || ranking.rank.is_some())
+        && ranking
+            .within_cutoff
+            .is_none_or(|within| within == ranking.seated);
     if name_ok(&validator.name)
         && address_ok(hrp, &validator.address)
         && validator.registration_height >= 1

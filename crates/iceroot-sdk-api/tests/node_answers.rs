@@ -246,3 +246,71 @@ fn a_wait_for_finality_keeps_asking_a_relay_that_holds() {
     let next = wait.status(&api.status().decode(&held_status()));
     assert!(matches!(next, Next::Ask(_)), "the wait ended: {next:?}");
 }
+
+/// The members of a `Validator` that `api.md` 4.14 documents survive reading and writing the
+/// answer, as the bindings do for Go and TypeScript.
+#[test]
+fn a_validator_keeps_the_members_the_node_documents() {
+    let response = edited("validator-list.answer.json", |d| {
+        let validator = &mut d["validators"][0];
+        validator["vote_offline"] = json!(true);
+        let seated = validator["ranking"]["seated"].clone();
+        validator["ranking"]["within_cutoff"] = seated;
+        validator["attestation"]["release"] = json!("v0.2.0-testnet.1");
+        validator["resignation"] = json!({
+            "reason": "inactivity", "height": 40, "last_inactive_round": 7, "earliest_revoke_height": null
+        });
+    });
+    let read = api()
+        .validator_list(&[], Paging::first(), false)
+        .decode(&response)
+        .unwrap();
+    let validator = &read.validators[0];
+    assert_eq!(validator.vote_offline, Some(true));
+    assert_eq!(
+        validator.ranking.within_cutoff,
+        Some(validator.ranking.seated)
+    );
+    assert_eq!(
+        validator.attestation.as_ref().unwrap().release.as_deref(),
+        Some("v0.2.0-testnet.1")
+    );
+    let resignation = validator.resignation.as_ref().unwrap();
+    assert_eq!(
+        (
+            resignation.reason.as_str(),
+            resignation.height,
+            resignation.earliest_revoke_height
+        ),
+        ("inactivity", 40, None)
+    );
+    let written = serde_json::to_string(&read).unwrap();
+    for member in [
+        "vote_offline",
+        "within_cutoff",
+        "release",
+        "resignation",
+        "earliest_revoke_height",
+    ] {
+        assert!(
+            written.contains(&format!("\"{member}\"")),
+            "{member} was lost"
+        );
+    }
+}
+
+/// `ranking.seated` is a deprecated alias for `ranking.within_cutoff`: when both appear they agree.
+#[test]
+fn seated_and_within_cutoff_must_agree() {
+    let response = edited("validator-list.answer.json", |d| {
+        let ranking = &mut d["validators"][0]["ranking"];
+        let seated = ranking["seated"].as_bool().unwrap();
+        ranking["within_cutoff"] = json!(!seated);
+    });
+    assert!(
+        api()
+            .validator_list(&[], Paging::first(), false)
+            .decode(&response)
+            .is_err()
+    );
+}
