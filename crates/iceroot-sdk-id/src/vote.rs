@@ -55,10 +55,12 @@ pub fn vote_snapshot_with_roster(
     roster: &RoundAnswer,
 ) -> Result<VoteSnapshot, SnapshotProblem> {
     let first = pages.first().ok_or(SnapshotProblem::NoPages)?;
+    // On a network that counts its rounds by height, at a round-ending tip the roster is already
+    // the next round's, which begins at the next block (`api.md`, 4.17).
     if first.block_identifier != roster.block_identifier
         || first.timestamp != roster.timestamp
         || first.seats != roster.seats
-        || roster.first_height > first.block_identifier.index
+        || roster.first_height > first.block_identifier.index.saturating_add(1)
     {
         return Err(SnapshotProblem::MixedPages);
     }
