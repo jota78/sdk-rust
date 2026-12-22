@@ -371,6 +371,57 @@ fn a_full_table_of_signed_transactions_refuses_before_the_draft_is_spent() {
     }
 }
 
+#[test]
+fn a_released_link_or_fee_schedule_makes_room_and_leaves_the_keys_and_drafts_held() {
+    let (link, fees, key, _) = linked(&profile());
+    let outputs = json!([{ "address": ADDRESSES[1], "amount": "1" }]).to_string();
+    let drafted = parse(&ops::draft_transfer(link, fees, key, "1", &outputs, None).unwrap());
+    let full = |make: &dyn Fn() -> iceroot_sdk_bindings::Result<u32>| {
+        let mut held = Vec::new();
+        loop {
+            match make() {
+                Ok(number) => held.push(number),
+                Err(refused) => {
+                    assert_eq!(code(&refused), "InvalidArgument");
+                    return held;
+                }
+            }
+        }
+    };
+
+    let links = full(&|| ops::link_new(&profile(), "devnet"));
+    assert_eq!(links.len(), 63);
+    ops::link_release(links[0]).unwrap();
+    let next = ops::link_new(&profile(), "devnet").unwrap();
+    assert!(!links.contains(&next), "a number is never used again");
+    assert_eq!(code(&ops::link_pin(links[0]).unwrap_err()), "KeyReleased");
+
+    // One schedule for each transaction of a session: without a release the 65th is refused.
+    let call = ops::link_prepare(link, "networkFees", "{}").unwrap();
+    let decoded = answer(&call, FEES);
+    let schedules = full(&|| ops::fees_new(&decoded));
+    assert_eq!(schedules.len(), 63);
+    ops::fees_release(fees).unwrap();
+    assert!(ops::fees_new(&decoded).is_ok());
+    assert_eq!(
+        code(&ops::draft_transfer(link, fees, key, "1", &outputs, None).unwrap_err()),
+        "KeyReleased"
+    );
+
+    // A release twice, or of a number that never was, is no error, as for a call.
+    ops::link_release(links[0]).unwrap();
+    ops::fees_release(fees).unwrap();
+    // The draft was built and shown before: its link goes, it is still signed as confirmed.
+    ops::link_release(link).unwrap();
+    assert!(ops::key_info(key).is_ok());
+    let signed = confirm(&drafted);
+    assert!(
+        ops::submit_request(link, signed["signed"].as_u64().unwrap() as u32).is_err(),
+        "a submission takes a held link"
+    );
+    ops::lock().unwrap();
+}
+
 /// Signs a drafted transaction (`{ draft, preview, digest }`) by its digest, after the digest of
 /// another preview signed nothing, and checks that what was signed reads back as the preview.
 fn confirm(drafted: &Value) -> Value {

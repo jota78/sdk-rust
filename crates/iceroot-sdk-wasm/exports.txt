@@ -27,9 +27,11 @@ linkConfiguration
 linkAccept
 linkPin
 linkPrepare
+linkRelease
 callDecode
 callRelease
 feesNew
+feesRelease
 signingFacts
 draftTransfer
 draftAssetTransfer

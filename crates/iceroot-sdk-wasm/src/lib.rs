@@ -26,7 +26,7 @@ pub mod ops;
 
 /// The functions the built module exports: the allow-list the guard tests compare with the
 /// module's own export section (`exports.txt` adds the toolchain's own names).
-pub const EXPORTS: [&str; 72] = [
+pub const EXPORTS: [&str; 74] = [
     "phraseNew",
     "phraseWords",
     "phraseVerify",
@@ -52,9 +52,11 @@ pub const EXPORTS: [&str; 72] = [
     "linkAccept",
     "linkPin",
     "linkPrepare",
+    "linkRelease",
     "callDecode",
     "callRelease",
     "feesNew",
+    "feesRelease",
     "signingFacts",
     "draftTransfer",
     "draftAssetTransfer",
@@ -136,13 +138,13 @@ fn secret_out(mut bytes: zeroize::Zeroizing<Vec<u8>>) -> Uint8Array {
 /// reads of the asset group's locks, assets and exits through `linkPrepare`; version 7 the check
 /// of a burn's minimum (`checkBurnMinimum`), a whole-number rule for the expiry heights and the
 /// decimals the checks take (a number out of range is refused, not wrapped), and `draftBurn`
-/// refusing a burn below the network's minimum. No version has a
-/// validator operation: the browser wallet does not register,
-/// update, resign or revoke a validator, nor declare its reward sharing; those are for the SDKs
-/// and the desktop wallet.
+/// refusing a burn below the network's minimum; version 8 `linkRelease` and `feesRelease`. No
+/// version has a validator operation: the browser wallet does not register, update, resign or
+/// revoke a validator, nor declare its reward sharing; those are for the SDKs and the desktop
+/// wallet.
 #[wasm_bindgen(js_name = walletAbi)]
 pub fn wallet_abi() -> u32 {
-    7
+    8
 }
 
 /// A new 24-word phrase held in the module: its handle.
@@ -335,6 +337,12 @@ pub fn link_prepare(link: u32, operation: &str, args: &str) -> Result<String, Js
     Ok(ops::link_prepare(link, operation, args)?)
 }
 
+/// Drops a held link. Drafts and signed transactions made on it stay held.
+#[wasm_bindgen(js_name = linkRelease)]
+pub fn link_release(link: u32) -> Result<(), JsValue> {
+    Ok(ops::link_release(link)?)
+}
+
 /// Decodes a relay's answer to a held call: JSON.
 #[wasm_bindgen(js_name = callDecode)]
 pub fn call_decode(call: u32, status: u16, headers: &str, body: &[u8]) -> Result<String, JsValue> {
@@ -351,6 +359,12 @@ pub fn call_release(call: u32) -> Result<(), JsValue> {
 #[wasm_bindgen(js_name = feesNew)]
 pub fn fees_new(fees: &str) -> Result<u32, JsValue> {
     Ok(ops::fees_new(fees)?)
+}
+
+/// Drops a held fee schedule.
+#[wasm_bindgen(js_name = feesRelease)]
+pub fn fees_release(fees: u32) -> Result<(), JsValue> {
+    Ok(ops::fees_release(fees)?)
 }
 
 /// The nonce, key carriage and fee floor of an account's next transaction: JSON. `detail` is the

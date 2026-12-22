@@ -640,6 +640,15 @@ pub fn link_prepare(link: u32, operation: &str, args: &str) -> Result<String> {
     })
 }
 
+/// Drops a held link. The drafts and signed transactions made on it stay held, by their own
+/// numbers; submitting one takes a link that is held.
+pub fn link_release(link: u32) -> Result<()> {
+    with(|state| {
+        state.links.items.remove(&link);
+        Ok(())
+    })
+}
+
 /// Decodes the answer a relay gave to a held call: JSON in the node's own field names. The HTTP
 /// status, the response headers (a JSON array of `[name, value]` pairs) and the body.
 pub fn call_decode(call: u32, status: u16, headers: &str, body: &[u8]) -> Result<String> {
@@ -671,6 +680,14 @@ pub fn fees_new(fees: &str) -> Result<u32> {
         let number = state.number();
         state.fees.items.insert(number, schedule);
         Ok(number)
+    })
+}
+
+/// Drops a held fee schedule.
+pub fn fees_release(fees: u32) -> Result<()> {
+    with(|state| {
+        state.fees.items.remove(&fees);
+        Ok(())
     })
 }
 
