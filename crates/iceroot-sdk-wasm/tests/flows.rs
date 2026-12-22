@@ -336,6 +336,49 @@ fn a_transfer_is_previewed_confirmed_by_digest_signed_and_read_back() {
 }
 
 #[test]
+fn a_transaction_the_relay_already_has_counts_as_sent() {
+    let (link, fees, key, _) = linked(&profile());
+    let outputs = json!([{ "address": ADDRESSES[1], "amount": "1000000000000000000" }]).to_string();
+    let refused = |id: &str, refusal: &str| {
+        json!({ "accepted": [], "broadcast": [], "excess": [], "invalid": [{
+            "index": 0,
+            "transaction_identifier": { "hash": id },
+            "error": {
+                "code": 3000, "message": "transaction_refused", "retriable": false,
+                "details": { "refusal": refusal }
+            }
+        }] })
+        .to_string()
+    };
+    for (nonce, refusal) in [("5", "already_in_pool"), ("6", "already_confirmed")] {
+        let drafted = parse(&ops::draft_transfer(link, fees, key, nonce, &outputs, None).unwrap());
+        let signed = confirm(&drafted);
+        let number = signed["signed"].as_u64().unwrap() as u32;
+        let id = signed["id"].as_str().unwrap();
+        let send = |id: &str, refusal: &str| {
+            let request = parse(&ops::submit_request(link, number).unwrap());
+            let call = request["call"].as_u64().unwrap() as u32;
+            ops::submit_outcome(number, call, 422, "[]", refused(id, refusal).as_bytes())
+        };
+        // Another refusal is not sent, and a word about another transaction is no verdict; both
+        // keep the signed transaction.
+        assert_eq!(code(&send(id, "fee_below_floor").unwrap_err()), "NotSent");
+        assert_eq!(
+            code(&send(&"ab".repeat(32), refusal).unwrap_err()),
+            "NoVerdict"
+        );
+        assert_eq!(
+            parse(&send(id, refusal).unwrap()),
+            json!({ "id": id, "broadcast": false })
+        );
+        assert_eq!(
+            code(&ops::submit_request(link, number).unwrap_err()),
+            "KeyReleased"
+        );
+    }
+}
+
+#[test]
 fn a_full_table_of_signed_transactions_refuses_before_the_draft_is_spent() {
     let (link, fees, key, _) = linked(&profile());
     let outputs = json!([{ "address": ADDRESSES[1], "amount": "1000000000000000000" }]).to_string();

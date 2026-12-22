@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use iceroot_sdk::Profile;
-use iceroot_sdk::api::v2::{Submission, Unchecked};
+use iceroot_sdk::api::v2::{Refusal, Submission, Unchecked};
 use iceroot_sdk::api::{CheckedRelay, HttpClient, Relay, V2SendError};
 use iceroot_sdk::profile::Hrp;
 use iceroot_sdk_bindings::BindingError;
@@ -357,9 +357,9 @@ impl Link {
         Ok(())
     }
 
-    /// Sends one signed transaction to the relay. `Ok` means the node admitted it to its pool;
-    /// the second member says whether it was passed on to peers. Any other outcome is an error
-    /// and the transaction counts as not sent.
+    /// Sends one signed transaction to the relay. `Ok` means the node admitted it to its pool, or
+    /// already had it from an earlier send; the value says whether this send passed it on to
+    /// peers. Any other outcome is an error.
     pub(crate) async fn submit(&self, bytes: &[u8], id: &str) -> Result<bool> {
         let submission = Submission::signed(bytes).map_err(BindingError::from)?;
         let call = self
@@ -399,6 +399,18 @@ impl Link {
                     "the relay's answer did not say what became of the transaction: it may have been received, so look at the activity before sending again",
                 )
                 .into());
+            }
+            // The node has this very transaction from an earlier send, whose answer may have been
+            // lost: it waits in the pool or is in the chain, so it was sent.
+            if excess.is_none()
+                && invalid.is_some_and(|entry| {
+                    matches!(
+                        entry.refusal(),
+                        Refusal::AlreadyInPool | Refusal::AlreadyConfirmed
+                    )
+                })
+            {
+                return Ok(false);
             }
             // A refusal of the transaction's own: the node's stable code (`bad_nonce`,
             // `fee_below_floor` and the like), bounded and escaped by the SDK's reader, never

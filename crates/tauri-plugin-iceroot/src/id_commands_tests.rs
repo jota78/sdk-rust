@@ -1627,6 +1627,30 @@ fn a_submission_the_relay_does_not_admit_is_not_sent_and_the_signed_transaction_
 }
 
 #[test]
+fn a_transaction_the_relay_already_has_counts_as_sent() {
+    // The first send reached the relay and its answer was lost: the second send of the same signed
+    // transaction is refused as a duplicate, which must never read as "it was not sent".
+    for code in ["already_in_pool", "already_confirmed"] {
+        let relay = Relay::start();
+        let (state, page, key, link) = setup(&relay);
+        let draft = transfer(&state, &page, link, key, None);
+        let signed = id::sign(&state, &page, draft.draft).unwrap();
+        *relay.refusal.lock().unwrap() = Some(code.to_owned());
+        let sent = run(id::submit(&state, &page, signed.signed)).unwrap();
+        assert_eq!(sent.id, signed.id, "{code}");
+        assert!(!sent.broadcast, "{code}");
+        // Spent, as after any other success.
+        assert_eq!(
+            run(id::submit(&state, &page, signed.signed))
+                .unwrap_err()
+                .code(),
+            "KeyReleased",
+            "{code}"
+        );
+    }
+}
+
+#[test]
 fn the_state_never_shows_what_it_holds() {
     let relay = Relay::start();
     let (state, page, key, link) = setup(&relay);

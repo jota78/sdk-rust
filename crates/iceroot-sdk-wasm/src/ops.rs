@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use iceroot_sdk::Profile;
-use iceroot_sdk::api::v2::SubmitAnswer;
+use iceroot_sdk::api::v2::{Refusal, SubmitAnswer};
 use iceroot_sdk::phrase::Mnemonic;
 use iceroot_sdk_bindings::BindingError;
 use iceroot_sdk_bindings::id::api::{PreparedCall, Session};
@@ -1951,9 +1951,10 @@ pub fn submit_request(link: u32, signed: u32) -> Result<String> {
 }
 
 /// Reads the relay's answer to a submission of the signed transaction `signed`: JSON `{ id,
-/// broadcast }` when the node admitted it (the signed transaction is spent), `NotSent` with the
-/// node's stable refusal code when it did not (the signed transaction is kept, to be sent again:
-/// a node admits a transaction once, so it is never applied twice).
+/// broadcast }` when the node admitted it or already had it from an earlier send (`broadcast` is
+/// then false; the signed transaction is spent), `NotSent` with the node's stable refusal code
+/// when it did not (the signed transaction is kept, to be sent again: a node admits a transaction
+/// once, so it is never applied twice).
 pub fn submit_outcome(
     signed: u32,
     call: u32,
@@ -1993,6 +1994,19 @@ pub fn submit_outcome(
                         .as_ref()
                         .is_none_or(|entry| entry.hash.to_hex() == id)
             });
+            // The node has this very transaction from an earlier send, whose answer may have been
+            // lost: it waits in the pool or is in the chain, so it was sent.
+            if excess.is_none()
+                && invalid.is_some_and(|entry| {
+                    matches!(
+                        entry.refusal(),
+                        Refusal::AlreadyInPool | Refusal::AlreadyConfirmed
+                    )
+                })
+            {
+                state.signed.items.remove(&signed);
+                return Ok(json!({ "id": id, "broadcast": false }).to_string());
+            }
             let refusal = invalid.map(|entry| entry.refusal().code().to_owned());
             let Some(reason) = excess.clone().or_else(|| refusal.clone()) else {
                 return Err(BindingError::new(
