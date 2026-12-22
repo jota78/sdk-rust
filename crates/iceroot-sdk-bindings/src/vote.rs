@@ -198,6 +198,12 @@ fn flag(object: &Map<String, Value>, key: &'static str) -> Read<bool> {
     field(object, key)?.as_bool().ok_or(Bad(key))
 }
 
+fn opt_flag(object: &Map<String, Value>, key: &'static str) -> Read<Option<bool>> {
+    opt_field(object, key)
+        .map(|value| value.as_bool().ok_or(Bad(key)))
+        .transpose()
+}
+
 /// The whole number `key`, which must fit `T`.
 fn int<T: TryFrom<u64>>(object: &Map<String, Value>, key: &'static str) -> Read<T> {
     whole(field(object, key)?, key)
@@ -331,6 +337,7 @@ fn record_from_json(record: &Map<String, Value>) -> Read<ValidatorRecord> {
         declarations,
         payouts,
         self_funded_weight_bp: opt_int(record, "selfFundedWeightBp")?,
+        vote_offline: opt_flag(record, "voteOffline")?,
     })
 }
 
@@ -522,8 +529,12 @@ fn write_record(json: &mut Json, record: &ValidatorRecord) {
             .close(),
         None => json.null(),
     };
-    json.field_opt_num("selfFundedWeightBp", record.self_funded_weight_bp)
-        .close();
+    json.field_opt_num("selfFundedWeightBp", record.self_funded_weight_bp);
+    // Written only where the source says it, so a snapshot without it reads as before.
+    if let Some(offline) = record.vote_offline {
+        json.field_bool("voteOffline", offline);
+    }
+    json.close();
 }
 
 fn pick_source_id(source: PickSource) -> &'static str {
@@ -730,6 +741,7 @@ fn write_shortfalls(json: &mut Json, shortfalls: &[Shortfall]) {
             Shortfall::Resigned { status } => json
                 .field_str("kind", "resigned")
                 .field_str("status", status.id()),
+            Shortfall::Offline => json.field_str("kind", "offline"),
             Shortfall::PenalizedInWindow {
                 jailed,
                 equivocation,
@@ -821,7 +833,7 @@ pub mod testing {
     /// A snapshot of relay data in the vote library's relay form, for the library's own devnet-shaped fixture. JSON `{ height, seats,
     /// blockTimeSeconds, validators }`, each
     /// validator `{ name, address, rank, seated, resignation, voteWeight, voters, producedBlocks,
-    /// missedBlocks, registeredHeight, firstForgedHeight }`), marked `relay-approximate`.
+    /// missedBlocks, registeredHeight, firstForgedHeight, voteOffline? }`), marked `relay-approximate`.
     pub fn vote_snapshot_from_relay(relay: &str) -> Result<String> {
         Ok(snapshot_json(&VoteSnapshot::from_relay(relay_from_json(
             relay,
@@ -852,6 +864,7 @@ pub mod testing {
                 missed_blocks: opt_int(validator, "missedBlocks")?,
                 registered_height: opt_dec(validator, "registeredHeight")?,
                 first_forged_height: opt_dec(validator, "firstForgedHeight")?,
+                vote_offline: opt_flag(validator, "voteOffline")?,
             });
         }
         Ok(RelaySnapshot {
@@ -910,6 +923,29 @@ mod tests {
         let text = snapshot(60);
         let read = snapshot_from_json(&text).unwrap();
         assert_eq!(value(&snapshot_json(&read)), value(&text));
+    }
+
+    #[test]
+    fn a_validator_marked_offline_is_not_drawn_and_an_unmarked_one_reads_as_before() {
+        assert!(
+            !snapshot_json(&snapshot_from_json(&snapshot(30)).unwrap()).contains("voteOffline")
+        );
+        let mut marked = value(&snapshot(30));
+        marked["records"][0]["voteOffline"] = json!(true);
+        marked["records"][1]["voteOffline"] = json!(false);
+        let marked = marked.to_string();
+        let read = snapshot_from_json(&marked).unwrap();
+        assert_eq!(read.records[0].vote_offline, Some(true));
+        assert_eq!(snapshot_from_json(&snapshot_json(&read)).unwrap(), read);
+        let judged = value(&vote_evaluate(&marked, "diversity").unwrap());
+        assert_eq!(judged[0]["shortfalls"][0]["kind"], "offline");
+        assert_eq!(judged[0]["eligible"], false);
+        assert_eq!(judged[1]["shortfalls"], json!([]));
+        let text = marked.replace("\"voteOffline\":true", "\"voteOffline\":\"yes\"");
+        assert_eq!(
+            vote_evaluate(&text, "diversity").unwrap_err().code(),
+            "InvalidArgument"
+        );
     }
 
     #[test]

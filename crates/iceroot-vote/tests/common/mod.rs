@@ -120,6 +120,7 @@ fn record_from_json(value: &Value) -> ValidatorRecord {
         self_funded_weight_bp: (!value["selfFundedWeightBp"].is_null()).then(|| {
             u16::try_from(value["selfFundedWeightBp"].as_u64().expect("number")).expect("u16")
         }),
+        vote_offline: value["voteOffline"].as_bool(),
     }
 }
 
@@ -146,6 +147,7 @@ pub fn relay_from_json(value: &Value) -> RelaySnapshot {
             missed_blocks: v["missedBlocks"].as_u64(),
             registered_height: opt_big(&v["registeredHeight"]),
             first_forged_height: opt_big(&v["firstForgedHeight"]),
+            vote_offline: v["voteOffline"].as_bool(),
         })
         .collect();
     RelaySnapshot {

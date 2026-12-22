@@ -154,6 +154,7 @@ prop_compose! {
             declarations,
             payouts,
             self_funded_weight_bp: self_funded,
+            vote_offline: None,
         }
     }
 }

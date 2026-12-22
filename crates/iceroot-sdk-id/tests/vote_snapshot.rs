@@ -200,6 +200,7 @@ fn the_indexers_snapshot_and_a_relay_list_of_the_same_validators_agree_on_what_b
                 missed_blocks: Some(v.production.assigned - v.production.forged),
                 registered_height: Some(v.registration_height),
                 first_forged_height: None,
+                vote_offline: None,
             })
             .collect(),
     };

@@ -2,7 +2,7 @@
 
 use crate::mode::Mode;
 use crate::reason::{Reason, Shortfall};
-use crate::score::{MAX_PICKS_PER_OPERATOR, candidates, declared_key};
+use crate::score::{MAX_PICKS_PER_OPERATOR, candidates, declared_key, refused};
 use crate::select::{Pick, PickSource, Selection};
 use crate::snapshot::{SnapshotError, VoteSnapshot};
 
@@ -40,11 +40,11 @@ impl Finding {
 /// never recasts a vote.
 ///
 /// A pick drawn from the mode's pool is judged by the selection's mode, a top-up pick by
-/// Diversity, and a pick the holder chose only by whether the validator is still registered and
-/// has not resigned. For Maximum Rewards and Support Newcomers, picks beyond two per operator (by
-/// current declarations, in draw order) no longer meet the cap: among the mode's picks,
-/// validators that declare no operator count as one operator; top-up picks count only towards a
-/// declared operator's two.
+/// Diversity, and a pick the holder chose only by whether a vote can name the validator: it is
+/// still registered, has not resigned and is not marked `vote_offline`. For Maximum Rewards and
+/// Support Newcomers, picks beyond two per operator (by current declarations, in draw order) no
+/// longer meet the cap: among the mode's picks, validators that declare no operator count as one
+/// operator; top-up picks count only towards a declared operator's two.
 pub fn check(
     selection: &Selection,
     snapshot: &VoteSnapshot,
@@ -67,14 +67,8 @@ pub fn check(
             PickSource::Mode => &mode_candidates,
             PickSource::TopUp => &diversity_candidates,
             PickSource::Holder => {
-                // Only the registration: still there (above) and not resigned.
-                let shortfalls = if record.status.is_resigned() {
-                    vec![Shortfall::Resigned {
-                        status: record.status,
-                    }]
-                } else {
-                    Vec::new()
-                };
+                // Only whether a vote can name it: still there (above), and not refused.
+                let shortfalls: Vec<Shortfall> = refused(record).into_iter().collect();
                 findings.push(Finding {
                     validator: pick.validator.clone(),
                     still_meets: shortfalls.is_empty(),

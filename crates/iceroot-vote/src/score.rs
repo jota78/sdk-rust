@@ -68,7 +68,8 @@ pub struct Candidate {
 /// Judge every validator of a snapshot by one mode, in name order. This is what a review screen
 /// shows for validators that were not picked, and the pool a selection draws from.
 ///
-/// The criteria (every mode also requires that the validator has not resigned):
+/// The criteria (every mode also requires that the validator has not resigned, and that the
+/// snapshot does not mark it as one the relay refuses votes for, `vote_offline`):
 ///
 /// - **Diversity:** ranked within the seats or the next 10 ranks (1 to 63 with 53 seats), no
 ///   jailing or equivocation in the window, and at least 95 % of assigned slots forged when there
@@ -148,12 +149,7 @@ pub(crate) fn assess(
         rank: record.rank,
         seated: record.seated,
     }];
-    let mut shortfalls = Vec::new();
-    if record.status.is_resigned() {
-        shortfalls.push(Shortfall::Resigned {
-            status: record.status,
-        });
-    }
+    let mut shortfalls: Vec<Shortfall> = refused(record).into_iter().collect();
     let approximate = snapshot.source == SnapshotSource::RelayApproximate;
     let weight = match mode {
         Mode::Diversity => {
@@ -204,10 +200,10 @@ pub(crate) fn assess(
                 }
                 _ => 0,
             };
-            // The resignation is reported once, above.
+            // The resignation or the stopped node is reported once, above.
             shortfalls.extend(
                 own.into_iter()
-                    .filter(|s| !matches!(s, Shortfall::Resigned { .. })),
+                    .filter(|s| !matches!(s, Shortfall::Resigned { .. } | Shortfall::Offline)),
             );
             penalties_in_window(record, &mut reasons, &mut shortfalls);
             weight
@@ -276,14 +272,21 @@ pub(crate) fn assess(
     }
 }
 
-/// The Maximum Rewards criteria other than penalties: not resigned, seated, payouts measured.
-fn rewards_shortfalls(record: &ValidatorRecord) -> Vec<Shortfall> {
-    let mut shortfalls = Vec::new();
+/// Why no vote can name the validator now, whatever the mode: it resigned, or the relay has not
+/// seen its node running.
+pub(crate) fn refused(record: &ValidatorRecord) -> Option<Shortfall> {
     if record.status.is_resigned() {
-        shortfalls.push(Shortfall::Resigned {
+        Some(Shortfall::Resigned {
             status: record.status,
-        });
+        })
+    } else {
+        (record.vote_offline == Some(true)).then_some(Shortfall::Offline)
     }
+}
+
+/// The Maximum Rewards criteria other than penalties: not refused, seated, payouts measured.
+fn rewards_shortfalls(record: &ValidatorRecord) -> Vec<Shortfall> {
+    let mut shortfalls: Vec<Shortfall> = refused(record).into_iter().collect();
     if !record.seated {
         shortfalls.push(Shortfall::NotSeated);
     }
@@ -649,6 +652,7 @@ mod tests {
             declarations: None,
             payouts: None,
             self_funded_weight_bp: None,
+            vote_offline: None,
         }
     }
 

@@ -272,6 +272,7 @@ fn relay_of(validators: &[IndexerValidator]) -> RelaySnapshot {
                 missed_blocks: Some(v.production.assigned - v.production.forged),
                 registered_height: Some(v.registration_height),
                 first_forged_height: None,
+                vote_offline: None,
             })
             .collect(),
     }

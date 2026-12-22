@@ -39,6 +39,7 @@ fn snapshot() -> VoteSnapshot {
                 declarations: None,
                 payouts: None,
                 self_funded_weight_bp: None,
+                vote_offline: None,
             }
         })
         .collect();

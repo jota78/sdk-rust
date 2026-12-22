@@ -205,6 +205,11 @@ pub struct ValidatorRecord {
     /// The share of the vote weight, in basis points, from accounts funded directly by the
     /// validator's account, or `None` when unknown. Shown on the review screen.
     pub self_funded_weight_bp: Option<u16>,
+    /// Whether a relay refuses a vote that names the validator because it has not seen its node
+    /// running (`vote_offline` of its `/validator/list`), or `None` when the source does not say,
+    /// as an indexer's snapshot does not. It is that relay's word at that moment. No mode draws a
+    /// validator marked `true`: the relay would refuse the whole vote.
+    pub vote_offline: Option<bool>,
 }
 
 impl ValidatorRecord {
@@ -555,6 +560,7 @@ impl VoteSnapshot {
                 declarations: None,
                 payouts: None,
                 self_funded_weight_bp: None,
+                vote_offline: validator.vote_offline,
             });
         }
         snapshot
@@ -631,7 +637,9 @@ impl VoteSnapshot {
     /// seconds (the part of a day not completed does not count); a measured payout is the
     /// payout per weight in parts per billion, and a validator whose payout per weight the
     /// indexer leaves out (no weight-days, or a value above 2^53 - 1) has no measured payouts
-    /// here. The indexer keeps no penalty record before finality, so there are no penalties.
+    /// here. The indexer keeps no penalty record before finality, so there are no penalties. It
+    /// does not say which nodes are running either: set `vote_offline` of the records from a
+    /// relay's validator list, or a selection can name a validator that the relay refuses.
     ///
     /// The snapshot is checked ([`VoteSnapshot::validate`]) before it is returned; a count too
     /// large for its field is [`SnapshotError::Inconsistent`].
@@ -685,6 +693,7 @@ impl VoteSnapshot {
                 declarations: validator.declarations.clone(),
                 payouts,
                 self_funded_weight_bp: Some(self_funded),
+                vote_offline: None,
             });
         }
         let snapshot = VoteSnapshot {
@@ -755,6 +764,8 @@ pub struct RelayValidator {
     /// The height of the first block the validator forged, or `None` when not looked up or
     /// when it never forged.
     pub first_forged_height: Option<u64>,
+    /// `vote_offline` as the relay states it, or `None` when it does not.
+    pub vote_offline: Option<bool>,
 }
 
 /// A node's relay data at one height.
@@ -793,6 +804,7 @@ mod tests {
             declarations: None,
             payouts: None,
             self_funded_weight_bp: None,
+            vote_offline: None,
         }
     }
 

@@ -94,6 +94,17 @@ fn relay_data_becomes_an_approximate_snapshot() {
 }
 
 #[test]
+fn what_a_relay_says_of_a_stopped_node_is_kept_and_nothing_is_said_for_it() {
+    let mut relay = devnet_relay();
+    relay.validators[0].vote_offline = Some(true);
+    relay.validators[1].vote_offline = Some(false);
+    let s = VoteSnapshot::from_relay(relay);
+    assert_eq!(s.records[0].vote_offline, Some(true));
+    assert_eq!(s.records[1].vote_offline, Some(false));
+    assert_eq!(s.records[2].vote_offline, None);
+}
+
+#[test]
 fn a_validator_read_twice_from_shifting_pages_is_kept_once() {
     // A validator list read page by page while ranks shift can list a validator twice: the first
     // reading is kept, and the snapshot is usable.

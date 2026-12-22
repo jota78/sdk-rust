@@ -162,6 +162,9 @@ pub enum Shortfall {
         /// How.
         status: ValidatorStatus,
     },
+    /// The relay the snapshot was read from has not seen the validator's node running, and refuses
+    /// a vote that names it.
+    Offline,
     /// Jailed or equivocated in the window.
     PenalizedInWindow {
         /// Jailed in the window.
@@ -527,6 +530,9 @@ impl fmt::Display for Shortfall {
                 f.write_str("No longer among the validators a vote can name")
             }
             Shortfall::Resigned { status } => write!(f, "Validator {status}"),
+            Shortfall::Offline => f.write_str(
+                "The relay has not seen its node running, and refuses a vote that names it",
+            ),
             Shortfall::PenalizedInWindow {
                 jailed,
                 equivocation,

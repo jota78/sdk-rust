@@ -56,6 +56,7 @@ fn validator(i: usize, rank: u32) -> ValidatorRecord {
         declarations: None,
         payouts: None,
         self_funded_weight_bp: None,
+        vote_offline: None,
     }
 }
 
@@ -672,6 +673,7 @@ fn seated_once_relay(sybils: usize) -> VoteSnapshot {
             missed_blocks: Some(missed),
             registered_height: Some(1),
             first_forged_height: Some(first),
+            vote_offline: None,
         }
     };
     let mut validators: Vec<RelayValidator> = (0..53)

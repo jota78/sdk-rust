@@ -10,8 +10,8 @@
 mod common;
 
 use iceroot_vote::{
-    Declarations, Finding, Mode, Penalties, PickSource, Production, SelectRequest, Selection,
-    Shortfall, SnapshotSource, ValidatorStatus, VoteRules, VoteSnapshot, check, select,
+    Declarations, Finding, Mode, Penalties, Pick, PickSource, Production, SelectRequest, Selection,
+    Shortfall, SnapshotSource, ValidatorStatus, VoteRules, VoteSnapshot, check, evaluate, select,
 };
 
 use common::{devnet, synthetic};
@@ -103,6 +103,58 @@ fn a_resigned_validator_is_flagged_and_the_selection_is_untouched() {
         failing(&findings),
         vec![(name.as_str(), &[Shortfall::NotInSnapshot][..])]
     );
+}
+
+#[test]
+fn a_validator_the_relay_refuses_votes_for_is_never_drawn_and_a_pick_of_it_is_flagged() {
+    let snapshot = synthetic();
+    for mode in Mode::ALL {
+        let chosen = selection(&snapshot, mode, "addr-holder-check");
+        // A validator whose node stopped keeps its production of the last 30 days above the bar
+        // for a day and more, so nothing else in the data takes it out.
+        let pick = |p: &&Pick| p.source == PickSource::Mode;
+        let name = chosen.entries.iter().find(pick).unwrap().validator.clone();
+        let mut stopped = snapshot.clone();
+        record_mut(&mut stopped, &name).vote_offline = Some(true);
+
+        for account in 0..200 {
+            let again = selection(&stopped, mode, &format!("addr-holder-{account}"));
+            assert!(
+                again.entries.iter().all(|pick| pick.validator != name),
+                "{mode}: {name} was drawn"
+            );
+        }
+        let judged = evaluate(&stopped, mode).unwrap();
+        let judged = judged.iter().find(|c| c.validator == name).unwrap();
+        assert!(!judged.eligible && judged.weight == 0, "{mode}");
+        assert_eq!(judged.shortfalls, [Shortfall::Offline], "{mode}");
+        let findings = check(&chosen, &stopped).unwrap();
+        assert_eq!(
+            failing(&findings),
+            [(name.as_str(), [Shortfall::Offline].as_slice())],
+            "{mode}"
+        );
+
+        // A relay that says it takes the vote changes nothing.
+        record_mut(&mut stopped, &name).vote_offline = Some(false);
+        assert_eq!(selection(&stopped, mode, "addr-holder-check"), chosen);
+        assert!(failing(&check(&chosen, &stopped).unwrap()).is_empty());
+
+        // A resignation is the one reason, whatever the relay says of the node.
+        let record = record_mut(&mut stopped, &name);
+        record.vote_offline = Some(true);
+        record.status = ValidatorStatus::ResignedTemporary;
+        assert_eq!(
+            failing(&check(&chosen, &stopped).unwrap()),
+            [(
+                name.as_str(),
+                [Shortfall::Resigned {
+                    status: ValidatorStatus::ResignedTemporary
+                }]
+                .as_slice()
+            )]
+        );
+    }
 }
 
 #[test]
@@ -354,6 +406,14 @@ fn holder_picks_are_judged_by_registration_only() {
                 status: ValidatorStatus::ResignedPermanent
             }][..]
         )]
+    );
+    // The holder's own choice is not judged by a mode, but the relay refuses it all the same.
+    record_mut(&mut snapshot, "mesquite").vote_offline = Some(true);
+    let findings = check(&chosen, &snapshot).unwrap();
+    assert_eq!(findings[0].shortfalls, [Shortfall::Offline]);
+    assert_eq!(
+        findings[0].why(),
+        "The relay has not seen its node running, and refuses a vote that names it"
     );
 }
 
