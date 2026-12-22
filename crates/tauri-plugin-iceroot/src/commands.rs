@@ -31,10 +31,6 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
         .map_err(|error| Error::argument(format!("the call did not complete: {error}")))?
 }
 
-fn profile(json: &str) -> Result<Profile> {
-    Ok(profiles::from_json(json)?)
-}
-
 /// The profile `named` stands for: its JSON, or (with a [`crate::ProfileSource`]) the id of a
 /// profile the application saved.
 fn resolve<R: Runtime>(state: &Iceroot, webview: &Webview<R>, named: &str) -> Result<Profile> {
@@ -87,13 +83,21 @@ pub(crate) fn platform_capabilities(mut names: Vec<String>, desktop: bool) -> Ve
     names
 }
 
-/// The capabilities of a profile (JSON), by name, as this build can use them: the validator's own
+/// The capabilities of a profile (JSON, or with a [`crate::ProfileSource`] also the id of a
+/// profile the application saved), by name, as this build can use them: the validator's own
 /// functions (`validator-registration`, `validator-resignation`, `share-declare`) are listed on the
 /// desktop only. The voting capability is on every platform.
 #[command]
-pub(crate) async fn profile_capabilities(profile: String) -> Result<Vec<String>> {
+pub(crate) async fn profile_capabilities<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Iceroot>,
+    profile: String,
+) -> Result<Vec<String>> {
+    use tauri::Manager;
+    let dir = webview.path().app_data_dir().ok();
+    let profile = state.described(dir.as_deref(), &profile)?;
     Ok(platform_capabilities(
-        profiles::capabilities(&self::profile(&profile)?),
+        profiles::capabilities(&profile),
         cfg!(desktop),
     ))
 }

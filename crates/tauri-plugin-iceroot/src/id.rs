@@ -1328,7 +1328,8 @@ fn chain_preview(text: &str, link: &Link) -> Result<Value> {
 /// Signs the draft with the key it was made for, after the holder confirmed its preview, and
 /// holds the signed transaction. The draft is spent. Refuses (`PreviewMismatch`) when the signed
 /// bytes do not read back as what the preview said, and (`InvalidSignature`) when the signature
-/// does not verify.
+/// does not verify. A page that holds as many signed transactions as it may is refused before
+/// anything is signed, and its draft stays held.
 pub(crate) fn sign(state: &Iceroot, page: &Page, draft: u64) -> Result<SignedInfo> {
     let (signed, link, summary) = state.with(&page.label, |handles| {
         let held = handles.drafts.get(&draft).ok_or_else(Error::key_released)?;
@@ -1337,6 +1338,9 @@ pub(crate) fn sign(state: &Iceroot, page: &Page, draft: u64) -> Result<SignedInf
                 "this draft is not a transaction: a name authorization is signed by id_name_authorization_sign, an offer by id_offer_sign",
             ));
         };
+        // A full table is refused before the draft is spent, so the holder can release a signed
+        // transaction and confirm the same preview again.
+        handles.room_for_signed()?;
         let (_, signers) = handles.signing(held.key)?;
         let (signed, read) =
             sign_checked(transaction, &signers, &held.chain, &held.preview).map_err(Error::from)?;

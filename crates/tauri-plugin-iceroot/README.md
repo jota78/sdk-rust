@@ -42,7 +42,7 @@ Grant its commands in a capability (`src-tauri/capabilities/main.json`, listed i
 }
 ```
 
-`iceroot:default` allows every command of the SDK except `keystore_decrypt`, which hands the recovery phrase a keystore holds to the page and needs `iceroot:allow-keystore-decrypt` (see [Commands and permissions](#commands-and-permissions)). The page needs no other permission; add Tauri's own (`core:default` and the like) only for what the application's page uses itself. The plugin makes no network request.
+`iceroot:default` allows every command of the SDK except `keystore_decrypt`, which hands the recovery phrase a keystore holds to the page and needs `iceroot:allow-keystore-decrypt` (see [Commands and permissions](#commands-and-permissions)), the `wallet_*` commands other than `wallet_lock` (see [Wallet commands, the native lock and saved profiles](#wallet-commands-the-native-lock-and-saved-profiles)) and the validator's own. A page that uses none of these needs no other permission; add Tauri's own (`core:default` and the like) only for what the application's page uses itself. The plugin makes no network request.
 
 The page then uses the SDK as with the WebAssembly entry, awaiting each call; see the Tauri quickstart of sdk-typescript.
 
@@ -81,7 +81,7 @@ An application for a phone turns on the cargo feature `mobile` (off by default; 
 
 `tauri_plugin_iceroot::lock_all(&app)` (a function, not a command, so no page can call it) runs the same lock as `wallet_lock` for every webview: keys, drafts, signed transactions and held phrases are wiped before it returns, and a send or a reveal that was still working is refused after it. A phone's own lifecycle code (the app going to the background) calls it from Kotlin through the app's JNI, because a suspended webview cannot be counted on to run script.
 
-`init_with_source` registers a `ProfileSource`: the commands that take a profile (`id_link_open`, `wallet_unlock`, `wallet_seal_*`, `wallet_reveal`, `wallet_restore`) then take the id of a profile the application saved, and the relay, the indexer and the chain pin are the application's, never the page's. A transfer is built only on a pinned chain; the preview names that chain and is read back from the unsigned bytes; the relay is asked who it is again before a submission, and its token must be ROOT with 18 decimals. The plugin's HTTP client takes no proxy.
+`init_with_source` registers a `ProfileSource`: the commands that take a profile (`id_link_open`, `wallet_unlock`, `wallet_seal_*`, `wallet_reveal`, `wallet_restore`) then take the id of a profile the application saved, and the relay, the indexer and the chain pin are the application's, never the page's. `profile_capabilities`, which only reads a profile, takes such an id as well as a profile's JSON. A transfer is built only on a pinned chain; the preview names that chain and is read back from the unsigned bytes; the relay is asked who it is again before a submission, and its token must be ROOT with 18 decimals. The plugin's HTTP client takes no proxy.
 
 ## What the plugin does not protect
 

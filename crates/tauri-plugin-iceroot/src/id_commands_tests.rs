@@ -2016,6 +2016,54 @@ fn with_a_profile_source_a_command_names_a_saved_profile_and_never_sends_a_relay
     assert!(Iceroot::default().resolve(None, &saved).is_ok());
 }
 
+/// `profile_capabilities` only reads a profile: with a source it takes the id of a saved one too.
+#[test]
+fn a_page_asks_about_a_saved_profile_by_its_id_or_about_one_it_writes_out() {
+    let relay = Relay::start();
+    let json = iceroot_sdk_bindings::profile::to_json(&relay.profile());
+    let state = Iceroot::new(Some(Box::new(Saved(vec![("saved", json.clone())]))));
+    for named in ["saved", json.as_str()] {
+        let profile = state.described(None, named).unwrap();
+        assert_eq!(profile.endpoints().relays, vec![relay.url.clone()]);
+    }
+    for unknown in ["other", "", "{}"] {
+        assert_eq!(
+            state.described(None, unknown).unwrap_err().code(),
+            "InvalidProfile"
+        );
+    }
+    // Without a source there is no id to name.
+    let bare = Iceroot::default();
+    assert!(bare.described(None, &json).is_ok());
+    assert!(bare.described(None, "saved").is_err());
+}
+
+#[test]
+fn a_full_table_of_signed_transactions_is_refused_before_the_draft_is_spent() {
+    let relay = Relay::start();
+    let (state, page, key, link) = setup(&relay);
+    let mut signed = Vec::new();
+    for _ in 0..32 {
+        let drafted = transfer(&state, &page, link, key, None);
+        signed.push(id::sign(&state, &page, drafted.draft).unwrap().signed);
+    }
+    let drafted = transfer(&state, &page, link, key, None);
+    let refused = id::sign(&state, &page, drafted.draft).unwrap_err();
+    assert_eq!(refused.code(), "InvalidArgument");
+    // The confirmed draft is still there: with room for it, the same confirmation signs it.
+    state.release_signed("main", signed[0]);
+    assert!(id::sign(&state, &page, drafted.draft).is_ok());
+}
+
+/// A page with the default permission set opens keys, so it can also wipe them.
+#[test]
+fn the_default_set_locks_what_it_opens_and_grants_no_other_wallet_command() {
+    let default = include_str!("../permissions/default.toml");
+    assert!(default.contains("\"allow-id-key-unlock\""));
+    assert!(default.contains("\"allow-wallet-lock\""));
+    assert_eq!(default.matches("\"allow-wallet-").count(), 1);
+}
+
 #[test]
 fn a_relay_that_answers_as_another_chain_after_the_signing_is_not_handed_the_transaction() {
     let relay = Relay::start();

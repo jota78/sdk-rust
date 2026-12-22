@@ -55,7 +55,8 @@ mod wallet;
 /// the relay, the indexer and the chain pin are what the application saved, never what the page
 /// says. `data_dir` is the application's data directory.
 pub trait ProfileSource: Send + Sync + 'static {
-    /// The profile (JSON, as `profile_capabilities` takes it) saved under `id`, or none.
+    /// The profile (JSON) saved under `id`, or none. `profile_capabilities`, which only reads a
+    /// profile, also takes one the page writes out, and then asks for none here.
     fn profile(&self, data_dir: Option<&std::path::Path>, id: &str) -> Option<String>;
 }
 

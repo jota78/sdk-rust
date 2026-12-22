@@ -206,6 +206,15 @@ impl Handles {
         let key = self.id_keys.get(&id).ok_or_else(Error::key_released)?;
         Ok((None, vec![(0, key)]))
     }
+
+    /// Refuses when the page holds as many signed transactions as it may.
+    pub(crate) fn room_for_signed(&self) -> Result<()> {
+        if self.signed.len() >= MOST_HELD {
+            Err(Error::too_many("signed transactions"))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 impl Iceroot {
@@ -232,6 +241,21 @@ impl Iceroot {
             })?,
         };
         Ok(iceroot_sdk_bindings::profile::from_json(&json)?)
+    }
+
+    /// The profile a page only asks about: its JSON, or with a registered source also the id of a
+    /// saved profile, as [`Iceroot::resolve`] reads it. For an answer that is read from the
+    /// profile alone: a profile the page writes out never becomes the relay or the pin of a key
+    /// or a transaction here.
+    pub(crate) fn described(
+        &self,
+        data_dir: Option<&std::path::Path>,
+        named: &str,
+    ) -> Result<iceroot_sdk::Profile> {
+        match iceroot_sdk_bindings::profile::from_json(named) {
+            Err(_) if self.source.is_some() => self.resolve(data_dir, named),
+            read => Ok(read?),
+        }
     }
 
     /// A new number for a handle, never used before in this process.
@@ -659,13 +683,7 @@ impl Iceroot {
         self.hold(
             page,
             signed,
-            |handles| {
-                if handles.signed.len() >= MOST_HELD {
-                    Err(Error::too_many("signed transactions"))
-                } else {
-                    Ok(())
-                }
-            },
+            Handles::room_for_signed,
             |handles, id, signed| drop(handles.signed.insert(id, signed)),
             Error::key_released,
         )
