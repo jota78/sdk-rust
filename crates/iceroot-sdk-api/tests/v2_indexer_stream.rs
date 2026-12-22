@@ -891,6 +891,30 @@ fn a_rate_limit_carries_its_wait_into_the_next_connection_hand_written_from_the_
 }
 
 #[test]
+fn the_wait_of_one_refusal_is_not_the_wait_of_every_later_reconnection() {
+    let node = indexer();
+    let limited = head(
+        429,
+        Some("application/json"),
+        bytes("rate-limited.answer.json"),
+    );
+    // Without a time of the indexer's own, and with one: the refusal's wait is for the next
+    // connection, and after it the time is what it was before.
+    for (retry, after) in [("", DEFAULT_RETRY_MS), ("retry: 1500\n\n", 1500)] {
+        let mut stream = node.event_stream(StreamCursor::new());
+        assert_eq!(stream.push(retry.as_bytes()).error, None);
+        let mut refused = node.event_stream(stream.reconnect().cursor);
+        assert!(refused.open(&limited).is_err());
+        let next = refused.reconnect();
+        assert_eq!(next.delay_ms, 60_000);
+        let mut good = node.event_stream(next.cursor);
+        good.open(&head(200, Some("text/event-stream"), Vec::new()))
+            .unwrap();
+        assert_eq!(good.end().reconnect.delay_ms, after);
+    }
+}
+
+#[test]
 fn a_refused_connection_keeps_the_position_of_the_stream_hand_written_from_the_spec() {
     let mut stream = indexer().event_stream(StreamCursor::resuming(5, Some(EPOCH)).unwrap());
     let result = stream.open(&head(

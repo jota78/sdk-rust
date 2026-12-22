@@ -44,8 +44,10 @@ const MAX_HELD: usize = 64;
 
 /// The operations a link may prepare for the host. The submission is not among them: it is
 /// prepared from a signed handle only ([`submit_request`]).
-const READ_OPERATIONS: [&str; 17] = [
+const READ_OPERATIONS: [&str; 18] = [
     "networkStatus",
+    // Decoded, it lets the block reads of the link name the history version the relay advertises.
+    "networkOptions",
     "networkConfiguration",
     "networkFees",
     "block",

@@ -82,6 +82,7 @@ error_table! {
     NameNotFound = 2003, "name_not_found", 404, false;
     AssetNotFound = 2004, "asset_not_found", 404, false;
     RoundNotFound = 2005, "round_not_found", 404, false;
+    LockNotFound = 2006, "lock_not_found", 404, false;
     TransactionRefused = 3000, "transaction_refused", 422, false;
     NodeSyncing = 4000, "node_syncing", 503, true;
     IndexerBehind = 4001, "indexer_behind", 503, true;
@@ -349,13 +350,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_table_has_24_codes_and_each_round_trips() {
-        assert_eq!(ErrorCode::LISTED.len(), 24);
+    fn the_table_has_25_codes_and_each_round_trips() {
+        assert_eq!(ErrorCode::LISTED.len(), 25);
         for code in ErrorCode::LISTED {
             assert_eq!(ErrorCode::from_code(code.code()), *code);
             assert!(code.message().is_some() && code.http_status().is_some());
         }
         assert_eq!(ErrorCode::from_code(7777), ErrorCode::Unlisted(7777));
+        assert_eq!(ErrorCode::from_code(2006).message(), Some("lock_not_found"));
         assert!(ErrorCode::BlockNotFound.retriable());
         assert!(!ErrorCode::InvalidRequest.retriable());
     }

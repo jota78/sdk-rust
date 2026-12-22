@@ -236,7 +236,9 @@ impl FinalityWait {
                 else {
                     return Err(over());
                 };
-                let error = match call.decode(&response) {
+                let answer = call.decode(&response);
+                let retry_after = waited(&answer);
+                let error = match answer {
                     Ok(options) if options.history_version().is_some() => {
                         self.history = HistoryStep::Retry;
                         return Ok(self.next());
@@ -249,7 +251,7 @@ impl FinalityWait {
                     Next::Ask(Want::InBlock(_)) => self.machine.in_block(&Err(error)),
                     _ => return Err(over()),
                 };
-                (next, None)
+                (next, retry_after)
             }
             Pending::Locate(call) => {
                 let answer = call.decode(&response);

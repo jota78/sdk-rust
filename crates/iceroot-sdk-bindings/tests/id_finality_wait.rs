@@ -590,6 +590,20 @@ fn a_wait_negotiates_the_indexer_and_relay_separately() {
         ),
         ask_block
     );
+    // The options read is rate limited like any other: its wait reaches the host.
+    assert_eq!(body_of(&mut wait, &relay).0, "/network/options");
+    let mut limited = ask_block.clone();
+    limited["retryAfterSeconds"] = json!(60);
+    assert_eq!(feed(&mut wait, 429, "rate-limited.answer.json"), limited);
+    wait.request(&relay).unwrap();
+    assert_eq!(
+        feed(
+            &mut wait,
+            400,
+            "sealed-v1/error-history-version-required.json"
+        ),
+        ask_block
+    );
     assert_eq!(body_of(&mut wait, &relay).0, "/network/options");
     assert_eq!(
         feed(&mut wait, 200, "sealed-v1/options.history.relay.json"),

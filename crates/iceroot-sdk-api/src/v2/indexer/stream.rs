@@ -636,6 +636,8 @@ pub struct EventStream {
     id_seen: bool,
     awaiting_reset: Option<String>,
     failed: Option<StreamError>,
+    /// The wait that the refusal of this connection named.
+    refused_ms: Option<u64>,
 }
 
 impl EventStream {
@@ -658,6 +660,7 @@ impl EventStream {
             id_seen: false,
             awaiting_reset: None,
             failed: None,
+            refused_ms: None,
         }
     }
 
@@ -681,7 +684,8 @@ impl EventStream {
     /// answer is read here and never pushed.
     ///
     /// A `Retry-After` of the answer (or the `retry_after_seconds` of a rate limit) becomes the
-    /// delay of the next [`reconnect`](EventStream::reconnect), at most [`MAX_RETRY_MS`].
+    /// delay of the next [`reconnect`](EventStream::reconnect), at most [`MAX_RETRY_MS`]. It is
+    /// this connection's alone: the cursor does not carry it to the connections after.
     ///
     /// # Errors
     ///
@@ -700,7 +704,7 @@ impl EventStream {
                     .and_then(|text| text.trim().parse::<u64>().ok()),
             };
             if let Some(seconds) = wait {
-                self.cursor.retry_ms = Some(seconds.saturating_mul(1_000).min(MAX_RETRY_MS));
+                self.refused_ms = Some(seconds.saturating_mul(1_000).min(MAX_RETRY_MS));
             }
             Err(error)
         } else if response
@@ -733,8 +737,8 @@ impl EventStream {
     /// delay is at least [`DEFAULT_RETRY_MS`] after a failure.
     pub fn reconnect(&self) -> Reconnect {
         let advised = self
-            .cursor
-            .retry_ms
+            .refused_ms
+            .or(self.cursor.retry_ms)
             .unwrap_or(DEFAULT_RETRY_MS)
             .clamp(MIN_RETRY_MS, MAX_RETRY_MS);
         Reconnect {

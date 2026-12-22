@@ -20,6 +20,8 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 const PHRASE: &str = include_str!("data/devnet-phrase.txt");
 const CONFIGURATION: &str = include_str!("data/configuration.json");
 const FEES: &str = include_str!("data/fees.json");
+const OPTIONS: &str =
+    include_str!("../../iceroot-sdk-api/tests/fixtures/v2/sealed-v1/options.history.relay.json");
 const PASSWORD: &str = "correct horse battery";
 const GENESIS: &str = "6c682c47c636de7d1f89ec1ee80caa9b669a260ecff1e40c0f63c7d7fc2f46f0";
 /// The addresses of the genesis accounts 0, 1 and 2 of the devnet phrase (the last two are also
@@ -1085,6 +1087,23 @@ fn an_offer_height_that_is_not_a_whole_number_in_range_is_refused_with_its_field
         assert_eq!(refused.details()["field"], "expiryHeight", "{bad}");
         assert_eq!(refused.details()["max"], u32::MAX, "{bad}");
     }
+}
+
+#[test]
+fn the_options_of_the_relay_are_read_and_a_block_read_then_names_its_history_version() {
+    let (link, _, _, _) = linked(&profile());
+    let block = || {
+        let prepared =
+            parse(&ops::link_prepare(link, "block", r#"{"block":{"index":5}}"#).unwrap());
+        ops::call_release(prepared["call"].as_u64().unwrap() as u32).unwrap();
+        parse(prepared["request"]["body"].as_str().unwrap())
+    };
+    assert!(block().get("history_version").is_none());
+    let call = ops::link_prepare(link, "networkOptions", "{}").unwrap();
+    assert_eq!(parse(&call)["request"]["path"], "/network/options");
+    answer(&call, OPTIONS);
+    assert_eq!(block()["history_version"], 1);
+    ops::lock().unwrap();
 }
 
 #[test]
