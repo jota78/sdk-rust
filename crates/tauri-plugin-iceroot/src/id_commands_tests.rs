@@ -2147,6 +2147,10 @@ fn overlapping_or_aborted_sends_never_report_not_sent_and_a_lock_stops_all_of_th
                         let n = seen_count.fetch_add(1, Ordering::SeqCst);
                         let current = mode.lock().unwrap().clone();
                         let id = acc.lock().unwrap().clone();
+                        if n == 0 && matches!(current.as_str(), "both-refuse" | "lose-first") {
+                            // First send stays in flight until the second got its `bad_nonce`.
+                            barrier.wait();
+                        }
                         match (current.as_str(), n) {
                             ("overlap-refuse", 0) => {
                                 // First send stays in flight while second send gets `bad_nonce`.
@@ -2162,7 +2166,8 @@ fn overlapping_or_aborted_sends_never_report_not_sent_and_a_lock_stops_all_of_th
                                     .to_string(),
                                 )
                             }
-                            ("overlap-refuse", _) | ("refuse", _) => (
+                            ("overlap-refuse" | "both-refuse" | "refuse", _)
+                            | ("lose-first", 1..) => (
                                 422,
                                 json!({
                                     "accepted": [],
@@ -2275,6 +2280,34 @@ fn overlapping_or_aborted_sends_never_report_not_sent_and_a_lock_stops_all_of_th
         assert_eq!(second.code(), "BadResponse");
         assert_eq!(second.details()["maybeSent"], true);
     });
+
+    // Case E: Two overlapping sends of which the second is refused while the first is in flight.
+    // When the first is refused too, no send is open any more: it and every later refusal are
+    // `NotSent`. When the first ends without a verdict, a later refusal stays open.
+    for (mode, first_code, later_code) in [
+        ("both-refuse", "NotSent", "NotSent"),
+        ("lose-first", "NodeUnavailable", "BadResponse"),
+    ] {
+        *submit_mode.lock().unwrap() = mode.to_owned();
+        submit_seen.store(0, Ordering::SeqCst);
+        let draft = transfer(&state, &page, link, key.key, Some(mode));
+        let signed = id::sign(&state, &page, draft.draft).unwrap();
+        *accept_id.lock().unwrap() = signed.id.clone();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| run(id::submit(&state, &page, signed.signed)));
+            while submit_seen.load(Ordering::SeqCst) == 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let second = run(id::submit(&state, &page, signed.signed)).unwrap_err();
+            release_first.wait();
+            let first = first.join().unwrap().unwrap_err();
+            assert_eq!(second.code(), "BadResponse", "{mode}");
+            assert_eq!(second.details()["maybeSent"], true, "{mode}");
+            assert_eq!(first.code(), first_code, "{mode}");
+        });
+        let later = run(id::submit(&state, &page, signed.signed)).unwrap_err();
+        assert_eq!(later.code(), later_code, "{mode}");
+    }
 
     // Case D: One overlapping send succeeds and spends the signed handle while another send of
     // the same handle is still awaiting `/transaction/submit`, which then receives `bad_nonce`.

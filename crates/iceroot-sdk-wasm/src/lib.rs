@@ -1070,7 +1070,9 @@ pub fn sign_in_sign(
     Ok(ops::sign_in_sign(link, key, message, origin, now_ms)?)
 }
 
-/// The request that submits a signed transaction: JSON `{ call, request }`.
+/// The request that submits a signed transaction: JSON `{ call, request }`. Every send needs a new
+/// one, a repeated send too: when the request of one call is sent twice, the module cannot know that
+/// the first send got no answer, and a refusal of the second is `NotSent`.
 #[wasm_bindgen(js_name = submitRequest)]
 pub fn submit_request(link: u32, signed: u32) -> Result<String, JsValue> {
     Ok(ops::submit_request(link, signed)?)

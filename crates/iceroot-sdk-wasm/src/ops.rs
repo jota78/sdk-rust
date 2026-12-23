@@ -2079,11 +2079,7 @@ pub fn submit_outcome(
                 if matches!(error.code(), "Node" | "RateLimited") {
                     let open = state.signed.items.get_mut(&signed).is_some_and(|held| {
                         held.asked.retain(|asked| *asked != call);
-                        let open = held.unsettled || !held.asked.is_empty();
-                        if open {
-                            held.unsettled = true;
-                        }
-                        open
+                        held.unsettled || !held.asked.is_empty()
                     });
                     if open {
                         return Err(BindingError::with_details(
@@ -2174,14 +2170,11 @@ pub fn submit_outcome(
                 _ => json!({ "reason": reason }),
             };
             // A refusal settles this call only: an earlier unanswered call or unsettled outcome
-            // means the transaction may already have been received.
+            // means the transaction may already have been received. A call that is still
+            // unanswered stays in `asked`, so once it is refused too, nothing is open any more.
             let open = state.signed.items.get_mut(&signed).is_some_and(|held| {
                 held.asked.retain(|asked| *asked != call);
-                let open = held.unsettled || !held.asked.is_empty();
-                if open {
-                    held.unsettled = true;
-                }
-                open
+                held.unsettled || !held.asked.is_empty()
             });
             if open {
                 return Err(BindingError::with_details(

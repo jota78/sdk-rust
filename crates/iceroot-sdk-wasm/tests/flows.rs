@@ -656,7 +656,35 @@ fn unknown_submission_outcomes_are_never_told_as_not_sent() {
         ops::call_release(c2).unwrap();
     }
 
-    // 3. A call prepared for one signed transaction cannot settle another signed transaction.
+    // 3. Two calls asked at the same time: the first answer is open while the other call has none.
+    //    When that one is refused too, nothing is open any more and `NotSent` holds again; when it
+    //    gets no verdict, a later refusal stays `NoVerdict`.
+    let answer = |status: u16, id: &str| match status {
+        429 => node(5000, "rate_limited", true),
+        503 => node(6001, "unavailable", true),
+        _ => refusal(id, "fee_below_floor"),
+    };
+    for (nonce, first, second, expected_code) in [
+        ("15", 422, 422, "NotSent"),
+        ("16", 429, 422, "NotSent"),
+        ("17", 422, 503, "NoVerdict"),
+    ] {
+        let (signed, id) = sign_tx(nonce);
+        let calls = [send(signed), send(signed)];
+        let open = outcome(signed, calls[0], first, &answer(first, &id)).unwrap_err();
+        assert_eq!(code(&open), "NoVerdict", "{nonce}");
+        assert_eq!(open.details()["maybeSent"], true, "{nonce}");
+        let last = outcome(signed, calls[1], second, &answer(second, &id)).unwrap_err();
+        assert_eq!(code(&last), expected_code, "{nonce}");
+        let call = send(signed);
+        let later = outcome(signed, call, 422, &answer(422, &id)).unwrap_err();
+        assert_eq!(code(&later), expected_code, "{nonce} later");
+        for call in calls.into_iter().chain([call]) {
+            ops::call_release(call).unwrap();
+        }
+    }
+
+    // 4. A call prepared for one signed transaction cannot settle another signed transaction.
     let d_a = parse(&ops::draft_transfer(link, fees, key, "20", &outputs, None).unwrap());
     let s_a = parse(&ops::sign(handle(&d_a, "draft"), d_a["digest"].as_str().unwrap()).unwrap());
     let d_b = parse(&ops::draft_transfer(link, fees, key, "21", &outputs, None).unwrap());
@@ -673,7 +701,7 @@ fn unknown_submission_outcomes_are_never_told_as_not_sent() {
     .unwrap_err();
     assert_eq!(code(&wrong), "InvalidArgument");
 
-    // 4. A lock while the relay answers drops the handle and says `maybeSent: true`.
+    // 5. A lock while the relay answers drops the handle and says `maybeSent: true`.
     let id_a = s_a["id"].as_str().unwrap().to_owned();
     ops::lock().unwrap();
     let accepted = json!({

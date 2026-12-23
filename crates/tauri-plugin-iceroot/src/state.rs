@@ -463,8 +463,9 @@ impl Iceroot {
                 held.unsettled = true;
                 return error;
             }
+            // A send still in flight makes only this answer open: it marks the transaction itself
+            // when it ends without a verdict.
             if held.unsettled || held.in_flight > 0 {
-                held.unsettled = true;
                 let mut details = error.details().as_object().cloned().unwrap_or_default();
                 details.insert("maybeSent".to_owned(), Value::Bool(true));
                 if error.code() == "NotSent" {
