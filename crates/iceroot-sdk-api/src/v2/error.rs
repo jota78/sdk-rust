@@ -234,6 +234,9 @@ pub enum Error {
     },
 }
 
+/// What an error answer says that the node did not write: a page of a proxy in front of it.
+pub(super) const NOT_A_NODE_ERROR: &str = "the answer is not a node error";
+
 fn retry_hint(retry_after: Option<Duration>) -> String {
     match retry_after {
         Some(wait) => format!(" (retry after {} s)", wait.as_secs()),
@@ -311,7 +314,7 @@ pub(crate) fn from_answer(status: u16, body: &[u8], header_wait: Option<&str>) -
         };
     }
     let Some(error) = parsed else {
-        return Error::bad(status, "the answer is not a node error");
+        return Error::bad(status, NOT_A_NODE_ERROR);
     };
     let code = ErrorCode::from_code(error.code);
     if let Some(message) = code.message()

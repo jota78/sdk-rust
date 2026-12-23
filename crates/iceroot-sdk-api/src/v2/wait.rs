@@ -49,7 +49,7 @@
 //! it as `true`.
 
 use super::TransactionSearchAnswer;
-use super::error::{Error, ErrorCode};
+use super::error::{Error, ErrorCode, NOT_A_NODE_ERROR};
 use super::finality::{FinalityStall, StallState};
 use super::scalar::Hash32;
 use super::types::{BlockIdentifier, Status, TransactionAnswer, TransactionMetadata};
@@ -179,9 +179,16 @@ impl WaitFinal {
     }
 
     /// Whether `error` is one repeating the request may mend, as the node marks it (a rate limit,
-    /// a node that is syncing, `unavailable`, an indexer that is behind).
+    /// a node that is syncing, `unavailable`, an indexer that is behind), or as a web server in
+    /// front of it says with a page of its own while the node is away (HTTP 502, 503 or 504). An
+    /// error of the node that contradicts its HTTP status is not one of these.
     fn transient(error: &Error) -> bool {
-        error.is_retryable()
+        match error {
+            Error::BadResponse { status, detail } => {
+                matches!(status, 502..=504) && detail == NOT_A_NODE_ERROR
+            }
+            error => error.is_retryable(),
+        }
     }
 
     fn is_not_found(error: &Error) -> bool {

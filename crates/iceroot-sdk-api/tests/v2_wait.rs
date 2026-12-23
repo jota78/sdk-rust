@@ -660,6 +660,36 @@ fn a_status_mismatch_in_an_error_answer_stops_the_wait() {
         Next::Stop(Stop::Failed(Error::Node(node))) if !node.retriable
     ));
 
+    // A web server in front of the node answers for it while it restarts: ask the same again, in
+    // every phase of the wait. Its other pages say nothing of the kind.
+    let page = b"<html><h1>Bad Gateway</h1></html>".to_vec();
+    for status in [502, 503, 504] {
+        for body in [page.clone(), Vec::new(), br#"{"error":"timeout"}"#.to_vec()] {
+            let away = Response::new(status, body);
+            let mut wait = WaitFinal::in_block_of(tx, block);
+            assert_eq!(
+                wait.in_block(&call.decode(&away)),
+                Next::Ask(Want::InBlock(block))
+            );
+            let mut wait = WaitFinal::new(tx);
+            let pooled = api.mempool_transaction(tx, false).decode(&away);
+            assert_eq!(wait.pool(&pooled), Next::Ask(Want::Pool));
+            let missing = Response::new(404, bytes("error-transaction-not-found.answer.json"));
+            let missing = api.mempool_transaction(tx, false).decode(&missing);
+            assert_eq!(wait.pool(&missing), Next::Ask(Want::Locate));
+            let failed = Err(call.decode(&away).unwrap_err());
+            assert_eq!(wait.located(&failed), Next::Ask(Want::Locate));
+        }
+    }
+    for status in [400, 403, 404, 500, 501] {
+        let mut wait = WaitFinal::in_block_of(tx, block);
+        let result = call.decode(&Response::new(status, page.clone()));
+        assert!(
+            matches!(wait.in_block(&result), Next::Stop(Stop::Failed(_))),
+            "HTTP {status}"
+        );
+    }
+
     // Matching 503 unavailable and non-JSON 429 still retry.
     let mut wait = WaitFinal::in_block_of(tx, block);
     let transient = call.decode(&Response::new(503, bytes("error-unavailable.answer.json")));
