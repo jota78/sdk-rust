@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use iceroot_sdk_api::v2::{RoundAnswer, SnapshotAnswer, ValidatorStatus};
+use iceroot_sdk_api::v2::{RoundAnswer, SnapshotAnswer, ValidatorPage, ValidatorStatus};
 use iceroot_vote::{
     Declarations, IndexerPayouts, IndexerSnapshot, IndexerValidator, Production, Resignation,
     SnapshotError, VoteSnapshot,
@@ -52,7 +52,8 @@ pub enum SnapshotProblem {
 /// on a mismatch. On a network that counts its rounds by height, a tip that ends a round
 /// already reports the next round's roster (`first_height == index + 1` with zero blocks
 /// produced on every seat), which is accepted. The indexer supplies rank and historical
-/// measurements independently.
+/// measurements independently. It does not say which validators are offline: for a live selection
+/// use [`vote_snapshot_with_relay`].
 pub fn vote_snapshot_with_roster(
     mut pages: Vec<SnapshotAnswer>,
     roster: &RoundAnswer,
@@ -95,6 +96,54 @@ pub fn vote_snapshot_with_roster(
         return Err(SnapshotProblem::Roster);
     }
     vote_snapshot(&pages)
+}
+
+/// [`vote_snapshot_with_roster`] for a live selection: it also takes over which validators the relay
+/// reports offline. `listed` is every page of the same relay's `/validator/list`, in order, read at
+/// the roster's block. The indexer does not know this, so without it a mode can name a validator
+/// whose node stopped, and the relay refuses the vote. A validator the relay says nothing about (an
+/// older relay, or a view without a pool record) keeps `None`, which is unknown and not offline.
+pub fn vote_snapshot_with_relay(
+    pages: Vec<SnapshotAnswer>,
+    roster: &RoundAnswer,
+    listed: &[ValidatorPage],
+) -> Result<VoteSnapshot, SnapshotProblem> {
+    let total = listed.first().ok_or(SnapshotProblem::NoPages)?.total_count;
+    let mut held = 0u64;
+    let mut offline = BTreeMap::new();
+    for (at, page) in listed.iter().enumerate() {
+        if page.block_identifier != roster.block_identifier
+            || page.timestamp != roster.timestamp
+            || page.total_count != total
+        {
+            return Err(SnapshotProblem::MixedPages);
+        }
+        held = held.saturating_add(u64::try_from(page.validators.len()).unwrap_or(u64::MAX));
+        let next = (at + 1 != listed.len()).then_some(held);
+        if page.next_offset != next {
+            return Err(SnapshotProblem::PagesOutOfOrder);
+        }
+        for validator in &page.validators {
+            let live = (validator.name.as_str(), validator.vote_offline);
+            if offline.insert(validator.address.as_str(), live).is_some() {
+                return Err(SnapshotProblem::PagesOutOfOrder);
+            }
+        }
+    }
+    if held != total {
+        return Err(SnapshotProblem::Incomplete { held, total });
+    }
+    let mut snapshot = vote_snapshot_with_roster(pages, roster)?;
+    for record in &mut snapshot.records {
+        match offline.remove(record.address.as_str()) {
+            Some((name, vote_offline)) if name == record.name => record.vote_offline = vote_offline,
+            _ => return Err(SnapshotProblem::Roster),
+        }
+    }
+    if !offline.is_empty() {
+        return Err(SnapshotProblem::Roster);
+    }
+    Ok(snapshot)
 }
 
 /// The vote snapshot of one read of `/validator/snapshot`, given as all its pages in order (read

@@ -390,3 +390,98 @@ fn round_ending_roster_at_next_height_is_accepted_only_with_zero_blocks_produced
         Err(SnapshotProblem::MixedPages)
     );
 }
+
+#[test]
+fn a_live_snapshot_takes_over_which_validators_the_relay_reports_offline() {
+    use iceroot_sdk_api::v2::{RoundAnswer, ValidatorPage};
+    use iceroot_sdk_id::vote::{vote_snapshot_with_relay, vote_snapshot_with_roster};
+
+    let mut both = page("indexer-validator-snapshot.two.answer.json");
+    let mut roster: RoundAnswer =
+        serde_json::from_slice(&fixture("round-validators.answer.json")).unwrap();
+    let incumbent = &mut both.validators[1];
+    incumbent.status = iceroot_sdk_api::v2::ValidatorStatus::Active;
+    incumbent.rank = Some(2);
+    roster.block_identifier = both.block_identifier;
+    roster.timestamp = both.timestamp;
+    roster.validators[0].address.clone_from(&incumbent.address);
+    roster.validators[0].name.clone_from(&incumbent.name);
+
+    let mut whole: ValidatorPage =
+        serde_json::from_slice(&fixture("validator-list.answer.json")).unwrap();
+    whole.block_identifier = both.block_identifier;
+    whole.timestamp = both.timestamp;
+    let one = whole.validators[0].clone();
+    whole.validators = both
+        .validators
+        .iter()
+        .map(|validator| {
+            let mut live = one.clone();
+            live.name.clone_from(&validator.name);
+            live.address.clone_from(&validator.address);
+            live
+        })
+        .collect();
+    whole.total_count = 2;
+    whole.next_offset = None;
+    let build =
+        |listed: &[ValidatorPage]| vote_snapshot_with_relay(vec![both.clone()], &roster, listed);
+    let states = |listed: &[ValidatorPage]| -> Vec<Option<bool>> {
+        build(listed)
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| record.vote_offline)
+            .collect()
+    };
+
+    whole.validators[0].vote_offline = Some(true);
+    whole.validators[1].vote_offline = Some(false);
+    assert_eq!(states(&[whole.clone()]), [Some(true), Some(false)]);
+    // The relay's order is by rank, not by name.
+    let mut turned = whole.clone();
+    turned.validators.reverse();
+    assert_eq!(states(&[turned]), [Some(true), Some(false)]);
+    // An older relay says nothing: unknown, and the rest is as from the roster alone.
+    let mut silent = whole.clone();
+    for validator in &mut silent.validators {
+        validator.vote_offline = None;
+    }
+    assert_eq!(
+        build(&[silent]),
+        vote_snapshot_with_roster(vec![both.clone()], &roster)
+    );
+
+    // In two pages.
+    let mut first = whole.clone();
+    let mut second = whole.clone();
+    first.validators.truncate(1);
+    first.next_offset = Some(1);
+    second.validators.remove(0);
+    assert_eq!(
+        states(&[first.clone(), second.clone()]),
+        [Some(true), Some(false)]
+    );
+    assert_eq!(build(&[]), Err(SnapshotProblem::NoPages));
+    assert_eq!(
+        build(&[first.clone()]),
+        Err(SnapshotProblem::PagesOutOfOrder)
+    );
+    assert_eq!(
+        build(&[second.clone(), first.clone()]),
+        Err(SnapshotProblem::PagesOutOfOrder)
+    );
+    assert_eq!(
+        build(&[second.clone()]),
+        Err(SnapshotProblem::Incomplete { held: 1, total: 2 })
+    );
+    let mut later = second;
+    later.block_identifier.index += 1;
+    assert_eq!(build(&[first, later]), Err(SnapshotProblem::MixedPages));
+    let mut twice = whole.clone();
+    twice.validators[1] = twice.validators[0].clone();
+    assert_eq!(build(&[twice]), Err(SnapshotProblem::PagesOutOfOrder));
+    let mut other = whole;
+    other.validators[1].name = "unknown".into();
+    assert_eq!(build(&[other]), Err(SnapshotProblem::Roster));
+}
