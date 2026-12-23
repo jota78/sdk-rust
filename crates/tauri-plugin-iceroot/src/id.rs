@@ -1351,7 +1351,7 @@ pub(crate) fn sign(state: &Iceroot, page: &Page, draft: u64) -> Result<SignedInf
         let id = signed.id();
         let number = state.next_id();
         handles.drafts.remove(&draft);
-        drop(handles.signed.insert(number, HeldSigned { signed, link }));
+        drop(handles.signed.insert(number, HeldSigned { signed, link, unsettled: false }));
         Ok(SignedInfo {
             signed: number,
             id,
@@ -1440,13 +1440,17 @@ pub(crate) async fn submit(state: &Iceroot, page: &Page, signed: u64) -> Result<
     let cancel = state.begin_send(page, signed)?;
     let sent = cancel
         .run(async {
-            link.recheck().await?;
-            link.submit(&bytes, &id).await
+            link.recheck().await.map_err(|error| (false, error))?;
+            link.submit(&bytes, &id)
+                .await
+                .map_err(|error| (true, error))
         })
         .await;
     state.end_send(&page.label, signed);
     let broadcast = match sent {
-        Some(result) => result?,
+        Some(Ok(broadcast)) => broadcast,
+        Some(Err((false, error))) => return Err(error),
+        Some(Err((true, error))) => return Err(state.settle_send(&page.label, signed, error)),
         None => {
             return Err(iceroot_sdk_bindings::BindingError::with_details(
                 "KeyReleased",

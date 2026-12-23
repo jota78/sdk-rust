@@ -435,6 +435,107 @@ fn a_transaction_the_relay_already_has_counts_as_sent_only_when_the_answer_names
 }
 
 #[test]
+fn a_refusal_after_a_send_without_a_verdict_is_not_told_as_not_sent() {
+    let (link, fees, key, _) = linked(&profile());
+    let outputs = json!([{ "address": ADDRESSES[1], "amount": "1000000000000000000" }]).to_string();
+    let handle = |value: &Value, name: &str| u32::try_from(value[name].as_u64().unwrap()).unwrap();
+    let sign_tx = |nonce: &str| {
+        let draft = parse(&ops::draft_transfer(link, fees, key, nonce, &outputs, None).unwrap());
+        let signed =
+            parse(&ops::sign(handle(&draft, "draft"), draft["digest"].as_str().unwrap()).unwrap());
+        (
+            handle(&signed, "signed"),
+            signed["id"].as_str().unwrap().to_owned(),
+        )
+    };
+    let send = |signed: u32| handle(&parse(&ops::submit_request(link, signed).unwrap()), "call");
+    let refusal = |id: &str, code: &str| {
+        json!({
+            "accepted": [],
+            "broadcast": [],
+            "excess": [],
+            "invalid": [{
+                "index": 0,
+                "transaction_identifier": { "hash": id },
+                "error": {
+                    "code": 3000,
+                    "message": "transaction_refused",
+                    "retriable": false,
+                    "details": { "refusal": code }
+                }
+            }]
+        })
+        .to_string()
+    };
+    let node = |code: u32, message: &str| {
+        json!({ "code": code, "message": message, "retriable": true }).to_string()
+    };
+    let outcome = |signed: u32, call: u32, status: u16, body: &str| {
+        ops::submit_outcome(signed, call, status, "[]", body.as_bytes())
+    };
+
+    // A lost answer, a server error of the relay and a proxy's page each leave the outcome open:
+    // `bad_nonce` afterwards can mean that the first send is already in a block.
+    for (nonce, first) in [
+        ("1", None),
+        ("2", Some((503, node(6001, "unavailable"), "NoVerdict"))),
+        (
+            "3",
+            Some((502, "<html>Bad Gateway</html>".to_owned(), "BadResponse")),
+        ),
+    ] {
+        let (signed, id) = sign_tx(nonce);
+        let call = send(signed);
+        if let Some((status, body, expected)) = first {
+            let error = outcome(signed, call, status, &body).unwrap_err();
+            assert_eq!(code(&error), expected, "{nonce}");
+        }
+        let error = outcome(signed, send(signed), 422, &refusal(&id, "bad_nonce")).unwrap_err();
+        assert_eq!(code(&error), "NoVerdict", "{nonce}");
+        assert_eq!(error.details()["maybeSent"], true, "{nonce}");
+        assert_eq!(error.details()["refusal"], "bad_nonce", "{nonce}");
+        let sent = parse(
+            &outcome(
+                signed,
+                send(signed),
+                422,
+                &refusal(&id, "already_confirmed"),
+            )
+            .unwrap(),
+        );
+        assert_eq!(sent["id"], id, "{nonce}");
+    }
+
+    // Controls: these answers come before the transaction is read, so a refusal stays `NotSent`.
+    for (nonce, status, body) in [
+        ("4", 503, node(4000, "node_syncing")),
+        ("5", 422, String::new()),
+    ] {
+        let (signed, id) = sign_tx(nonce);
+        let body = if body.is_empty() {
+            refusal(&id, "fee_below_floor")
+        } else {
+            body
+        };
+        outcome(signed, send(signed), status, &body).unwrap_err();
+        let error = outcome(signed, send(signed), 422, &refusal(&id, "bad_nonce")).unwrap_err();
+        assert_eq!(code(&error), "NotSent", "{nonce}");
+    }
+
+    // A lock while the relay answers drops the handle, not the request.
+    let (signed, id) = sign_tx("6");
+    let call = send(signed);
+    ops::lock().unwrap();
+    let accepted = json!({
+        "accepted": [{ "hash": id }], "broadcast": [{ "hash": id }], "excess": [], "invalid": []
+    })
+    .to_string();
+    let error = outcome(signed, call, 200, &accepted).unwrap_err();
+    assert_eq!(code(&error), "KeyReleased");
+    assert_eq!(error.details()["maybeSent"], true);
+}
+
+#[test]
 fn a_full_table_of_signed_transactions_refuses_before_the_draft_is_spent() {
     let (link, fees, key, _) = linked(&profile());
     let outputs = json!([{ "address": ADDRESSES[1], "amount": "1000000000000000000" }]).to_string();

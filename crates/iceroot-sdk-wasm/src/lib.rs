@@ -142,7 +142,10 @@ fn secret_out(mut bytes: zeroize::Zeroizing<Vec<u8>>) -> Uint8Array {
 /// held links and fee schedules without locking, `networkOptions` through `linkPrepare` to
 /// negotiate sealed-history reads (`history_version`), and `submitOutcome` treating
 /// `already_in_pool` and `already_confirmed` naming the transaction as sent (`broadcast: false`,
-/// spending the handle) and omitting the id as `NoVerdict`. No version has a
+/// spending the handle) and omitting the id as `NoVerdict`. `submitOutcome` answers `NoVerdict` with
+/// `maybeSent: true` for a server error of the relay and for a refusal while an earlier send of the
+/// same transaction has no verdict, and `KeyReleased` with `maybeSent: true` when a lock dropped the
+/// handle while the relay answered. No version has a
 /// validator operation: the browser wallet does not register,
 /// update, resign or revoke a validator, nor declare its reward sharing; those are for the SDKs
 /// and the desktop wallet.

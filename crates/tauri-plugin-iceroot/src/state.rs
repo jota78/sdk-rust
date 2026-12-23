@@ -80,6 +80,8 @@ pub(crate) struct HeldPhrase {
 pub(crate) struct HeldSigned {
     pub(crate) signed: Signed,
     pub(crate) link: u64,
+    /// An earlier send ended without a verdict: the node may have the transaction.
+    pub(crate) unsettled: bool,
 }
 
 /// The switch that stops a send that is waiting on the relay. A lock (or a page that goes away) turns
@@ -352,6 +354,29 @@ impl Iceroot {
             let cancel = Arc::new(Cancel::default());
             handles.sending.0.insert(signed, cancel.clone());
             Ok(cancel)
+        })
+    }
+
+    /// What a failed send says: a refusal is `NotSent` only when no earlier send of the same bytes
+    /// ended without a verdict, because the node may have taken the transaction then.
+    pub(crate) fn settle_send(&self, label: &str, signed: u64, error: Error) -> Error {
+        let unknown = error.details().get("maybeSent") == Some(&serde_json::Value::Bool(true))
+            || error.code() == "BadResponse";
+        self.with(label, |handles| {
+            let Some(held) = handles.signed.get_mut(&signed) else { return error };
+            if unknown {
+                held.unsettled = true;
+            } else if error.code() == "NotSent" && held.unsettled {
+                let mut details = error.details().as_object().cloned().unwrap_or_default();
+                details.insert("maybeSent".to_owned(), serde_json::Value::Bool(true));
+                return iceroot_sdk_bindings::BindingError::with_details(
+                    "BadResponse",
+                    "the relay refuses the transaction now, but an earlier send of it got no answer: it may have been received, so look at the activity before sending again",
+                    serde_json::Value::Object(details),
+                )
+                .into();
+            }
+            error
         })
     }
 

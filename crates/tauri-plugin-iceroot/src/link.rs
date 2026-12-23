@@ -133,12 +133,32 @@ fn answer(error: V2SendError) -> Error {
 /// again; the node admits a transaction once, so it can never be applied twice).
 fn submit_answer(error: V2SendError) -> Error {
     match error {
-        V2SendError::Transport(error) => BindingError::new(
+        V2SendError::Transport(error) => BindingError::with_details(
             error.code(),
             "the relay gave no answer: the transaction may not have been received; send the \
              same signed transaction again, it cannot be applied twice",
+            json!({ "maybeSent": true }),
         )
         .into(),
+        // A server error is no verdict: a relay that waited too long for its own node answers
+        // `unavailable` while the transaction is still queued there. `node_syncing` and
+        // `not_supported` come before the transaction is read.
+        V2SendError::Answer(iceroot_sdk::api::v2::Error::Node(node))
+            if node.status >= 500
+                && !matches!(
+                    node.code,
+                    iceroot_sdk::api::v2::ErrorCode::NodeSyncing
+                        | iceroot_sdk::api::v2::ErrorCode::NotSupported
+                ) =>
+        {
+            BindingError::with_details(
+                "NodeUnavailable",
+                "the relay did not finish: it may have received the transaction; send the same \
+                 signed transaction again, it cannot be applied twice",
+                json!({ "maybeSent": true, "status": node.status, "code": node.code.code() }),
+            )
+            .into()
+        }
         other => answer(other),
     }
 }

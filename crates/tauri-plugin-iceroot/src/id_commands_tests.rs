@@ -53,6 +53,8 @@ struct Relay {
     refusal: Arc<Mutex<Option<String>>>,
     /// The `transaction_identifier` hash included on that refusal, when set.
     refusal_id: Arc<Mutex<Option<String>>>,
+    /// A whole answer (status, body) of `/transaction/submit` in place of a verdict, when set.
+    submit_answer: Arc<Mutex<Option<(u16, String)>>>,
     /// What `/network/configuration` answers.
     configuration: Arc<Mutex<String>>,
     /// A route that waits this many milliseconds before it answers.
@@ -73,6 +75,8 @@ impl Relay {
         let account_nonces = Arc::new(Mutex::new(std::collections::HashMap::new()));
         let refusal = Arc::new(Mutex::new(None));
         let refusal_id = Arc::new(Mutex::new(None));
+        let submit_answer: Arc<Mutex<Option<(u16, String)>>> = Arc::new(Mutex::new(None));
+        let whole = submit_answer.clone();
         let configuration = Arc::new(Mutex::new(CONFIGURATION.to_owned()));
         let slow = Arc::new(Mutex::new(None));
         let fees = Arc::new(Mutex::new(FEES.to_owned()));
@@ -173,6 +177,9 @@ impl Relay {
                             .to_string(),
                         )
                     }
+                    "/transaction/submit" if whole.lock().unwrap().is_some() => {
+                        whole.lock().unwrap().clone().unwrap()
+                    }
                     "/transaction/submit" => match a.lock().unwrap().clone() {
                         Some(id) => (
                             200,
@@ -238,6 +245,7 @@ impl Relay {
             account_nonces,
             refusal,
             refusal_id,
+            submit_answer,
             configuration,
             slow,
             fees,
@@ -1618,7 +1626,15 @@ fn a_submission_the_relay_does_not_admit_is_not_sent_and_the_signed_transaction_
     // A reply that says nothing about this transaction is not "not sent": it may have been taken.
     let silent = run(id::submit(&state, &page, signed.signed)).unwrap_err();
     assert_eq!(silent.code(), "BadResponse");
-    // A refusal that names the transaction is "not sent", with the node's stable code.
+    // A refusal after it is about this send only: the earlier one may have been taken.
+    *relay.refusal.lock().unwrap() = Some("bad_nonce".to_owned());
+    let refused = run(id::submit(&state, &page, signed.signed)).unwrap_err();
+    assert_eq!(refused.code(), "BadResponse");
+    assert_eq!(refused.details()["maybeSent"], true);
+    assert_eq!(refused.details()["refusal"], "bad_nonce");
+    // A refusal of a transaction with no open send is "not sent", with the node's stable code.
+    let draft = transfer(&state, &page, link, key, Some("refused"));
+    let signed = id::sign(&state, &page, draft.draft).unwrap();
     *relay.refusal.lock().unwrap() = Some("fee_below_floor".to_owned());
     let refused = run(id::submit(&state, &page, signed.signed)).unwrap_err();
     assert_eq!(refused.code(), "NotSent");
@@ -1635,6 +1651,66 @@ fn a_submission_the_relay_does_not_admit_is_not_sent_and_the_signed_transaction_
             .code(),
         "KeyReleased"
     );
+}
+
+#[test]
+fn a_server_error_leaves_the_outcome_open_until_the_relay_says_the_transaction_is_there() {
+    let relay = Relay::start();
+    let (state, page, key, link) = setup(&relay);
+    let error = |code: u32, message: &str| {
+        json!({"code": code, "message": message, "retriable": true}).to_string()
+    };
+    // A relay that gives up waiting for its own node answers `unavailable` while the transaction is
+    // still queued there; a proxy in front of it answers with a page of its own.
+    for (memo, status, body, code) in [
+        ("6001", 503, error(6001, "unavailable"), "NodeUnavailable"),
+        (
+            "6000",
+            500,
+            error(6000, "internal_error"),
+            "NodeUnavailable",
+        ),
+        (
+            "html",
+            502,
+            "<html>Bad Gateway</html>".to_owned(),
+            "BadResponse",
+        ),
+    ] {
+        let draft = transfer(&state, &page, link, key, Some(memo));
+        let signed = id::sign(&state, &page, draft.draft).unwrap();
+        *relay.submit_answer.lock().unwrap() = Some((status, body));
+        let open = run(id::submit(&state, &page, signed.signed)).unwrap_err();
+        assert_eq!(open.code(), code, "{memo}");
+        // The block with the transaction came in between: `bad_nonce` does not say "not sent".
+        *relay.submit_answer.lock().unwrap() = None;
+        *relay.refusal.lock().unwrap() = Some("bad_nonce".to_owned());
+        *relay.refusal_id.lock().unwrap() = Some(signed.id.clone());
+        for _ in 0..2 {
+            let refused = run(id::submit(&state, &page, signed.signed)).unwrap_err();
+            assert_eq!(refused.code(), "BadResponse", "{memo}");
+            assert_eq!(refused.details()["maybeSent"], true, "{memo}");
+        }
+        *relay.refusal.lock().unwrap() = Some("already_confirmed".to_owned());
+        let sent = run(id::submit(&state, &page, signed.signed)).unwrap();
+        assert_eq!((sent.id, sent.broadcast), (signed.id, false), "{memo}");
+    }
+    // Controls: these answers come before the transaction is queued, so a refusal stays `NotSent`.
+    for (memo, status, body) in [
+        ("syncing", 503, error(4000, "node_syncing")),
+        ("rate", 429, error(5000, "rate_limited")),
+    ] {
+        let draft = transfer(&state, &page, link, key, Some(memo));
+        let signed = id::sign(&state, &page, draft.draft).unwrap();
+        *relay.submit_answer.lock().unwrap() = Some((status, body));
+        let refused = run(id::submit(&state, &page, signed.signed)).unwrap_err();
+        assert_ne!(refused.details()["maybeSent"], true, "{memo}");
+        *relay.submit_answer.lock().unwrap() = None;
+        *relay.refusal.lock().unwrap() = Some("bad_nonce".to_owned());
+        *relay.refusal_id.lock().unwrap() = Some(signed.id.clone());
+        let refused = run(id::submit(&state, &page, signed.signed)).unwrap_err();
+        assert_eq!(refused.code(), "NotSent", "{memo}");
+    }
 }
 
 #[test]
@@ -1824,7 +1900,10 @@ fn a_transaction_the_relay_already_has_counts_as_sent_only_when_the_answer_names
         }
     }
 
-    // Control: another refusal (`fee_below_floor`) still reports `NotSent` and keeps the handle.
+    // Control: another refusal (`fee_below_floor`) of a transaction with no open send still reports
+    // `NotSent` and keeps the handle.
+    let draft = transfer(&state, &page, link, key, Some("control"));
+    let signed = id::sign(&state, &page, draft.draft).unwrap();
     *relay.refusal.lock().unwrap() = Some("fee_below_floor".to_owned());
     *relay.refusal_id.lock().unwrap() = Some(signed.id.clone());
     let refused = run(id::submit(&state, &page, signed.signed)).unwrap_err();
