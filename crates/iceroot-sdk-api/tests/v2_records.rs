@@ -703,6 +703,69 @@ fn a_submission_answer_gives_one_verdict_for_each_transaction() {
 }
 
 #[test]
+fn a_transaction_twice_in_one_submission_may_get_two_different_verdicts() {
+    let api = api();
+    let of = |ids: &[u8]| -> Vec<Submission> {
+        ids.iter()
+            .map(|id| Submission::signed(&[*id, 1]).unwrap())
+            .collect()
+    };
+    let (x, y) = ("aa".repeat(32), "bb".repeat(32));
+    let refused = |index: u32, hash: &str, refusal: &str| {
+        json!({
+            "index": index,
+            "transaction_identifier": { "hash": hash },
+            "error": {
+                "code": 3000,
+                "message": "transaction_refused",
+                "retriable": false,
+                "details": { "refusal": refusal },
+            },
+        })
+    };
+
+    // X has nonce 2 and Y nonce 1: X is refused, Y is admitted, and then X is admitted.
+    let later = json!({
+        "accepted": [{ "hash": y }, { "hash": x }],
+        "broadcast": [{ "hash": y }, { "hash": x }],
+        "excess": [],
+        "invalid": [refused(0, &x, "bad_nonce")],
+    });
+    let later = Response::new(200, later.to_string());
+    let verdict = api.submit(&of(&[1, 2, 1])).unwrap().decode(&later).unwrap();
+    assert_eq!(verdict.accepted.len(), 2);
+    assert_eq!(
+        verdict.refusal_at(0),
+        Some(Refusal::Rule("bad_nonce".into()))
+    );
+    // The same answer to three different transactions contradicts itself.
+    bad(api.submit(&of(&[1, 2, 3])).unwrap().decode(&later));
+
+    // A full pool: X finds no room, and is admitted the second time.
+    let room = json!({
+        "accepted": [{ "hash": x }],
+        "broadcast": [{ "hash": x }],
+        "excess": [{ "transaction_identifier": { "hash": x }, "reason": "pool_full" }],
+        "invalid": [],
+    });
+    let room = Response::new(200, room.to_string());
+    assert!(api.submit(&of(&[1, 1])).unwrap().decode(&room).is_ok());
+    bad(api.submit(&of(&[1, 2])).unwrap().decode(&room));
+
+    // A verdict for each submission is needed all the same.
+    let missing = json!({
+        "accepted": [{ "hash": y }],
+        "broadcast": [{ "hash": y }],
+        "excess": [],
+        "invalid": [refused(0, &x, "bad_nonce")],
+    });
+    bad(api
+        .submit(&of(&[1, 2, 1]))
+        .unwrap()
+        .decode(&Response::new(200, missing.to_string())));
+}
+
+#[test]
 fn a_submission_answer_refuses_contradictory_verdicts_for_the_same_transaction() {
     let api = api();
     let two = pair();

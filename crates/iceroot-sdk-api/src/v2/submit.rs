@@ -278,6 +278,9 @@ fn read_submit(response: &Response, context: &Context) -> Result<SubmitAnswer, E
         });
     };
     let submitted = context.submissions;
+    // A transaction that stands in the request more than once gets a verdict for each time, and they
+    // may differ (refused first and admitted later, or admitted and then displaced).
+    let repeated = context.repeated;
     let accepted_pos: BTreeMap<_, _> = answer
         .accepted
         .iter()
@@ -308,6 +311,9 @@ fn read_submit(response: &Response, context: &Context) -> Result<SubmitAnswer, E
         let Some(id) = entry.transaction_identifier else {
             return true;
         };
+        if repeated {
+            return true;
+        }
         let Ok(index) = usize::try_from(entry.index) else {
             return false;
         };
@@ -353,9 +359,10 @@ fn read_submit(response: &Response, context: &Context) -> Result<SubmitAnswer, E
         && broadcast_set
             .iter()
             .all(|hash| accepted_pos.contains_key(hash))
-        && !excess_set
-            .iter()
-            .any(|hash| accepted_pos.contains_key(hash))
+        && (repeated
+            || !excess_set
+                .iter()
+                .any(|hash| accepted_pos.contains_key(hash)))
         && indexes.len() == answer.invalid.len()
         && in_range
         && counted
@@ -393,6 +400,10 @@ impl Api {
         }
         let context = Context {
             submissions: transactions.len(),
+            repeated: transactions
+                .iter()
+                .enumerate()
+                .any(|(at, one)| transactions.iter().take(at).any(|earlier| earlier == one)),
             ..self.context()
         };
         Ok(Call::with_text(
